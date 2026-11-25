@@ -1,5 +1,6 @@
 //! Pure domain types and state transitions.
 
+pub mod auth;
 pub mod budget;
 pub mod catalog;
 pub mod comparison;

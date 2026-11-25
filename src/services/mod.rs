@@ -1,5 +1,6 @@
 //! Side effects: everything that touches a file, a socket or a process.
 
+pub mod auth;
 pub mod catalog;
 pub mod config;
 pub mod config_edit;
