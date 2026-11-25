@@ -2,6 +2,34 @@
 
 All notable changes to Candela Desktop are documented here.
 
+## v0.9.0 — 2026-11-25
+
+### Rewrite
+
+The app is now Rust with GPUI, the UI framework behind Zed, replacing the Flutter
+implementation. Every feature was ported and asserted before the Dart tree was
+deleted; the old implementation remains in git history at `e93a8b4`.
+
+- Eight pages: Today, Diagnostics, Dashboard, Traces, Search, Models, Catalog, Settings
+- Config read and written in place, comments preserved
+- Local proxy endpoint for spans, Connect/protobuf for the team backend (budget, usage, spans)
+- ADC credentials and OAuth2 token refresh without a `gcloud` subprocess
+- First-run wizard that writes a config it can read back
+- Local runtime management: start, stop, logs, health polling
+- Tray icon (StatusNotifierItem) with Show and Quit
+- 80% and 100% budget notifications over D-Bus
+- Start at login through the freedesktop autostart directory
+- IDE integration for Continue, Zed and Open Design, merged into the user's JSON
+- Update check against the releases feed, with a `brew upgrade --cask` path
+
+### Not yet
+
+- macOS packaging: the signed `.dmg` and Homebrew cask the Flutter pipeline
+  produced need Rust equivalents (bundling, signing, notarisation) before the cask
+  can point at a release again.
+
+---
+
 ## v0.5.5 — 2026-05-27
 
 ### Fixes
