@@ -12,7 +12,7 @@ use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::ui::catalog_store::CatalogStore;
-use crate::ui::pages::{catalog, dashboard, models, today, traces};
+use crate::ui::pages::{catalog, dashboard, models, settings, today, traces};
 use crate::ui::store::DashboardStore;
 use crate::ui::theme;
 
@@ -121,6 +121,7 @@ pub struct Shell {
     traces: Entity<traces::TracesPage>,
     catalog: Entity<catalog::CatalogPage>,
     models: Entity<models::ModelsPage>,
+    settings: Entity<settings::SettingsPage>,
     collapsed: bool,
     /// The shell holds focus so page shortcuts still fire after a click on
     /// empty chrome. Without a focused element GPUI has nowhere to dispatch a
@@ -163,12 +164,16 @@ impl Shell {
         let models =
             cx.new(|cx| models::ModelsPage::new(models_store, models_dashboard, window, cx));
 
+        let settings_store = store.clone();
+        let settings_page = cx.new(|cx| settings::SettingsPage::new(settings_store, window, cx));
+
         Self {
             page: Page::Today,
             store,
             traces,
             catalog,
             models,
+            settings: settings_page,
             collapsed: false,
             focus: cx.focus_handle(),
             focused_once: false,
@@ -247,6 +252,7 @@ impl Shell {
                 &self.traces,
                 &self.catalog,
                 &self.models,
+                &self.settings,
                 cx,
             ))
             .into_any_element()
@@ -261,6 +267,7 @@ fn content(
     traces: &Entity<traces::TracesPage>,
     catalog: &Entity<catalog::CatalogPage>,
     models: &Entity<models::ModelsPage>,
+    settings: &Entity<settings::SettingsPage>,
     cx: &App,
 ) -> AnyElement {
     match page {
@@ -269,6 +276,7 @@ fn content(
         Page::Traces => traces.clone().into_any_element(),
         Page::Catalog => catalog.clone().into_any_element(),
         Page::Models => models.clone().into_any_element(),
+        Page::Settings => settings.clone().into_any_element(),
         _ => v_flex()
             .flex_1()
             .w_full()

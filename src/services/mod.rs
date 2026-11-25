@@ -2,6 +2,7 @@
 
 pub mod catalog;
 pub mod config;
+pub mod config_edit;
 pub mod local_api;
 pub mod paths;
 pub mod rpc;

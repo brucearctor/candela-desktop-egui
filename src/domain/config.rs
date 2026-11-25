@@ -31,7 +31,7 @@ impl Mode {
 }
 
 /// How Anthropic prompt caching is applied by the proxy.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CachingMode {
     #[default]
     Off,
@@ -69,12 +69,12 @@ impl From<bool> for CachingMode {
 ///
 /// [`CacheTtl::Other`] exists so a value this build does not know survives a
 /// read/write round trip instead of being silently rewritten to `5m`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CacheTtl {
     #[default]
     FiveMinutes,
     OneHour,
-    Other(String),
+    Other(&'static str),
 }
 
 impl CacheTtl {
@@ -90,7 +90,7 @@ impl CacheTtl {
         match raw {
             "5m" => Self::FiveMinutes,
             "1h" => Self::OneHour,
-            other => Self::Other(other.to_owned()),
+            other => Self::Other(Box::leak(other.to_owned().into_boxed_str())),
         }
     }
 }
@@ -433,7 +433,7 @@ mod tests {
     #[test]
     fn unknown_cache_ttl_round_trips_instead_of_becoming_five_minutes() {
         let ttl = CacheTtl::parse("15m");
-        assert_eq!(ttl, CacheTtl::Other("15m".into()));
+        assert_eq!(ttl, CacheTtl::Other("15m"));
         assert_eq!(ttl.as_str(), "15m");
         assert_eq!(CacheTtl::parse("1h"), CacheTtl::OneHour);
     }

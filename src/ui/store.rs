@@ -108,6 +108,20 @@ impl DashboardStore {
         &self.config
     }
 
+    /// Re-reads the config after a settings write and rebuilds the proxy client,
+    /// so the window reflects the file rather than the state it had at launch.
+    pub fn reload_config(&mut self, cx: &mut Context<Self>) {
+        let (config, warnings) = match ConfigStore::new(Paths::from_env()).load() {
+            Ok(loaded) => (loaded, Vec::new()),
+            Err(error) => (unreachable_config(), vec![error.to_string()]),
+        };
+
+        self.config = config;
+        self.config.warnings.extend(warnings);
+        self.api = LocalApi::new(self.config.config.port);
+        cx.notify();
+    }
+
     /// The proxy port this store talks to.
     pub fn port(&self) -> u16 {
         self.config.config.port
