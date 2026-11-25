@@ -20,6 +20,12 @@ jiff = "1"
 # place so comments and formatting survive a settings change.
 yaml-edit = "0.3"
 
+# Blocking HTTP on purpose: requests run on GPUI's background executor, which is
+# built for blocking work, so the app needs no second async runtime.
+ureq = "3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
