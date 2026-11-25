@@ -231,3 +231,20 @@ before a cask can point anywhere.
 `schemas/config.v1.json` stayed. No code reads it, but it specifies the YAML
 `services/config.rs` parses, and deleting it would separate the parser from its
 specification.
+
+## D20 — Team mode talks to the local proxy, and the app mints no tokens
+
+Corrected after reading `cmd/candela/main.go` rather than trusting the transport I
+had built. The CLI registers `mux.Handle("/", remoteProxy)`: unmatched paths are
+forwarded to the configured remote and the proxy injects both headers itself, an
+IAP ID token in `Authorization` and the caller's access token in `X-Candela-Auth`.
+
+So team-mode RPCs go to `http://127.0.0.1:<port>`, exactly like solo ones, and the
+app attaches no credentials. My first version sent them to the remote with an ADC
+access token, which would fail at IAP with a 401 that reads like a credential
+problem while being an architecture problem.
+
+Consequence: `services/auth.rs` and `domain/auth.rs` were deleted. They read ADC
+files and refreshed access tokens directly, which the proxy now owns end to end.
+Twenty-one tests over code nothing calls is cruft, not coverage. Diagnostics still
+reports ADC state, using its own small parse.

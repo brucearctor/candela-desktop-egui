@@ -11,11 +11,9 @@ use jiff::Timestamp;
 
 use crate::domain::dashboard::Dashboard;
 use crate::domain::usage::{self, ModelBreakdown, TimeRange, UsageSummary};
-use crate::services::auth::AuthService;
 use crate::services::config::{ConfigStore, LoadedConfig};
 use crate::services::local_api::{LocalApi, MAX_SPANS, snapshot_from_spans};
 use crate::services::notify::{self, Notifier, SystemNotifier};
-use crate::services::paths::Paths as ServicePaths;
 use crate::services::paths::Paths;
 use crate::services::rpc::ConnectClient;
 use crate::services::team;
@@ -300,10 +298,15 @@ impl DashboardStore {
         &mut self.alerts
     }
 
-    /// The remote base this config points at, when it is a team config.
+    /// The base team-mode RPCs go to: the *local proxy*, not the remote.
+    ///
+    /// The CLI's catch-all forwards unmatched paths to the configured remote and
+    /// injects both headers itself: an IAP ID token in `Authorization` and the
+    /// user's access token in `X-Candela-Auth`. Talking to the remote directly
+    /// would need a signed ID token this app does not mint, and would fail at
+    /// IAP with a 401 that looks like a credential problem.
     fn team_base(&self) -> Option<String> {
-        let remote = self.config.config.remote.as_deref()?.trim_end_matches('/');
-        (!remote.is_empty()).then(|| remote.to_owned())
+        team_proxy_base(&self.config.config)
     }
 
     /// Fetches the team backend's own usage, models and allowance.
@@ -325,11 +328,8 @@ impl DashboardStore {
         let range = self.dashboard.range;
 
         let task = cx.background_executor().spawn(async move {
-            let mut auth = AuthService::new(ServicePaths::from_env());
-            let token = auth
-                .token(Timestamp::now())
-                .map_err(|error| crate::services::rpc::RpcError::Transport(error.to_string()))?;
-            let client = ConnectClient::with_base_url(base).with_bearer(token.access_token);
+            // No token here on purpose: the proxy adds IAP and user credentials.
+            let client = ConnectClient::with_base_url(base);
             let dashboard = team::fetch(&client, "", &environment, range, Timestamp::now())?;
 
             // Spans are a second RPC, and a failure there must not blank the
@@ -398,4 +398,51 @@ fn unreachable_config() -> LoadedConfig {
         .warnings
         .push("could not resolve a config path".to_owned());
     config
+}
+
+/// The proxy base for team mode, or `None` when this is a solo config.
+///
+/// Separate from the store so the rule is testable without a window: team mode
+/// talks to the local proxy, and the remote address is the proxy's business.
+pub fn team_proxy_base(config: &crate::domain::config::CandelaConfig) -> Option<String> {
+    let remote = config.remote.as_deref()?.trim();
+    if remote.is_empty() {
+        return None;
+    }
+
+    Some(config.local_base_url())
+}
+
+#[cfg(test)]
+mod tests {
+    // Explicit imports: this module globs `gpui_kit::*`, so `use super::*` would
+    // shadow the builtin `#[test]` attribute.
+    use super::team_proxy_base;
+    use crate::domain::config::CandelaConfig;
+
+    #[test]
+    fn team_mode_talks_to_the_local_proxy_not_the_remote() {
+        let config = CandelaConfig {
+            remote: Some("https://team.example".to_owned()),
+            port: 9191,
+            ..CandelaConfig::default()
+        };
+
+        assert_eq!(
+            team_proxy_base(&config).as_deref(),
+            Some("http://127.0.0.1:9191"),
+            "the proxy injects IAP; the remote address is not the app's business"
+        );
+    }
+
+    #[test]
+    fn a_solo_config_has_no_team_base() {
+        assert_eq!(team_proxy_base(&CandelaConfig::default()), None);
+
+        let empty_remote = CandelaConfig {
+            remote: Some("   ".to_owned()),
+            ..CandelaConfig::default()
+        };
+        assert_eq!(team_proxy_base(&empty_remote), None);
+    }
 }

@@ -1,7 +1,6 @@
 //! Pure domain types and state transitions.
 
 pub mod alerts;
-pub mod auth;
 pub mod autostart;
 pub mod budget;
 pub mod catalog;
