@@ -165,8 +165,14 @@ model table come from the server in team mode. There is no per-call series in th
 response, only a total; it is spread evenly across the window and the chart says
 "evenly spread" rather than presenting a flat line as measurement.
 
-Remaining hole: the response carries aggregates, not spans, so the Traces table
-needs `TraceService.SearchSpans` rather than a mapping change.
+Spans come from a second RPC, `TraceService.SearchSpans`, because the dashboard
+response carries aggregates and totals cannot be turned back into rows without
+inventing them. The two calls fail independently on purpose: a failed span call
+leaves the budget and totals on screen.
+
+That wire span does carry `gen_ai.input_content` and `output_content`, so the detail
+panel shows prompt and completion text in team mode. It does not carry cache
+counters, so team rows report none rather than a fabricated zero.
 
 ## D16 — Notifications go over D-Bus, not through GTK
 
