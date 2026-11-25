@@ -6,6 +6,7 @@ pub mod config;
 pub mod config_edit;
 pub mod diagnostics;
 pub mod local_api;
+pub mod notify;
 pub mod onboarding;
 pub mod paths;
 pub mod process;

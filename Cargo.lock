@@ -892,6 +892,7 @@ dependencies = [
  "buffa-types",
  "gpui-kit",
  "jiff 1.0.3",
+ "notify-rust",
  "serde",
  "serde_json",
  "ureq",

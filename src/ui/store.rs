@@ -14,6 +14,7 @@ use crate::domain::usage::{self, ModelBreakdown, TimeRange, UsageSummary};
 use crate::services::auth::AuthService;
 use crate::services::config::{ConfigStore, LoadedConfig};
 use crate::services::local_api::{LocalApi, MAX_SPANS, snapshot_from_spans};
+use crate::services::notify::{self, Notifier, SystemNotifier};
 use crate::services::paths::Paths as ServicePaths;
 use crate::services::paths::Paths;
 use crate::services::rpc::ConnectClient;
@@ -37,6 +38,10 @@ pub struct DashboardStore {
     selected_model: Option<String>,
     /// Set while a team-mode allowance fetch is in flight.
     allowance_in_flight: bool,
+    /// Which budget thresholds have already been announced this period.
+    alerts: crate::domain::alerts::AlertState,
+    /// Where alerts go. Swappable so the alert path is testable.
+    notifier: std::sync::Arc<dyn Notifier>,
 }
 
 impl DashboardStore {
@@ -84,7 +89,15 @@ impl DashboardStore {
             fetch_id: 0,
             selected_model: None,
             allowance_in_flight: false,
+            alerts: Default::default(),
+            notifier: std::sync::Arc::new(SystemNotifier),
         }
+    }
+
+    /// Sends alerts through `notifier` instead of the desktop.
+    pub fn with_notifier(mut self, notifier: std::sync::Arc<dyn Notifier>) -> Self {
+        self.notifier = notifier;
+        self
     }
 
     /// Starts the first fetch and the poll loop. Called once, after the store is
@@ -236,7 +249,10 @@ impl DashboardStore {
                     return;
                 }
                 match outcome {
-                    Ok(snapshot) => this.dashboard.succeed(snapshot, Timestamp::now()),
+                    Ok(snapshot) => {
+                        this.dashboard.succeed(snapshot, Timestamp::now());
+                        this.check_alerts();
+                    }
                     Err(error) => this.dashboard.fail(error),
                 }
                 cx.notify();
@@ -250,6 +266,38 @@ impl DashboardStore {
         }
 
         cx.notify();
+    }
+
+    /// Raises 80% and 100% notifications for the allowance now on screen, and
+    /// returns how many went out.
+    ///
+    /// Runs on the calling thread: the desktop call is one D-Bus message, and
+    /// keeping it here means the alert state and the numbers cannot drift apart.
+    pub fn check_alerts(&mut self) -> usize {
+        let Some(budget) = self
+            .dashboard
+            .snapshot()
+            .and_then(|snapshot| snapshot.data.allowance.budget.clone())
+        else {
+            return 0;
+        };
+
+        let due = self.alerts.evaluate(&budget);
+        if due.is_empty() {
+            return 0;
+        }
+
+        notify::announce(self.notifier.as_ref(), &budget, &due)
+    }
+
+    /// The alert state, so a test can assert what has been announced.
+    pub fn alerts(&self) -> &crate::domain::alerts::AlertState {
+        &self.alerts
+    }
+
+    /// Replaces the notifier for a test or a headless run.
+    pub fn alerts_mut(&mut self) -> &mut crate::domain::alerts::AlertState {
+        &mut self.alerts
     }
 
     /// The remote base this config points at, when it is a team config.
@@ -296,6 +344,7 @@ impl DashboardStore {
                             data.allowance = allowance;
                             data.team_mode = true;
                         }
+                        this.check_alerts();
                     }
                     // No budget configured on the server is a legitimate answer.
                     Ok(None) => {}

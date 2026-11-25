@@ -24,6 +24,10 @@ yaml-edit = "0.3"
 # built for blocking work, so the app needs no second async runtime.
 ureq = "3"
 
+# Freedesktop desktop notifications over D-Bus: no GTK, no main-thread
+# affinity, so it does not fight GPUI for the UI thread.
+notify-rust = "4"
+
 # Protobuf messages, generated from the vendored protos in build.rs.
 buffa = "0.9"
 buffa-types = "0.9"
