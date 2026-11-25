@@ -204,7 +204,7 @@ pub fn snapshot_from_spans(
     spans.retain(|span| span.timestamp >= start);
     spans.sort_by_key(|span| std::cmp::Reverse(span.timestamp));
 
-    let summary = crate::domain::usage::summarize(&spans);
+    let summary = crate::domain::usage::summarize_window(&spans, range, now);
     let models = crate::domain::usage::breakdown_by_model(&spans);
 
     TelemetrySnapshot {

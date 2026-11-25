@@ -31,6 +31,11 @@ for c in json.load(sys.stdin):
 "
 }
 
+# A stale instance owns a window with the same title, and the capture below
+# would find that one instead of the build under test.
+pkill -x candela-desktop 2>/dev/null || true
+sleep 0.5
+
 setsid "$bin" >/tmp/candela-run.log 2>&1 &
 pid=$!
 trap 'kill -TERM -"$pid" 2>/dev/null || true' EXIT

@@ -66,6 +66,16 @@ pub fn clock_time(at: Timestamp) -> String {
         .to_string()
 }
 
+/// The page-level date, e.g. `Wednesday, November 25, 2026`.
+///
+/// Same shape as the Flutter app's `DateFormat.yMMMMEEEEd()`, which is what
+/// `Today` shows under its title.
+pub fn long_date(at: Timestamp) -> String {
+    at.to_zoned_datetime(jiff::tz::TimeZone::system())
+        .strftime("%A, %B %-d, %Y")
+        .to_string()
+}
+
 /// A short date for spans older than a day, e.g. `Nov 24 14:32`.
 pub fn date_time(at: Timestamp) -> String {
     at.to_zoned_datetime(jiff::tz::TimeZone::system())
@@ -148,6 +158,14 @@ mod tests {
     fn a_future_timestamp_does_not_read_as_negative_age() {
         let then = at("2026-11-25T12:00:00Z");
         assert_eq!(ago(then, at("2026-11-25T11:00:00Z")), "just now");
+    }
+
+    #[test]
+    fn long_date_reads_like_a_sentence() {
+        let rendered = long_date(at("2026-11-25T12:00:00Z"));
+        assert!(rendered.contains("2026"), "got {rendered}");
+        assert!(rendered.contains(','), "got {rendered}");
+        assert!(rendered.split(' ').count() >= 3, "got {rendered}");
     }
 
     #[test]

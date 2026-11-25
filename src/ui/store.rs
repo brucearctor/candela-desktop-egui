@@ -10,7 +10,7 @@ use gpui_kit::*;
 use jiff::Timestamp;
 
 use crate::domain::dashboard::Dashboard;
-use crate::domain::usage::TimeRange;
+use crate::domain::usage::{self, ModelBreakdown, TimeRange, UsageSummary};
 use crate::services::config::{ConfigStore, LoadedConfig};
 use crate::services::local_api::{LocalApi, MAX_SPANS, snapshot_from_spans};
 use crate::services::paths::Paths;
@@ -29,6 +29,8 @@ pub struct DashboardStore {
     /// Incremented per fetch so a response for a range the user already left
     /// cannot overwrite the current one.
     fetch_id: u64,
+    /// Model filter for the dashboard's cards and charts.
+    selected_model: Option<String>,
 }
 
 impl DashboardStore {
@@ -55,6 +57,7 @@ impl DashboardStore {
             config,
             dashboard: Dashboard::default(),
             fetch_id: 0,
+            selected_model: None,
         }
     }
 
@@ -94,6 +97,72 @@ impl DashboardStore {
 
     pub fn proxy_url(&self) -> String {
         self.config.config.local_base_url()
+    }
+
+    pub fn is_team_mode(&self) -> bool {
+        self.config.config.mode().is_team()
+    }
+
+    /// Unique model names in the current snapshot, most expensive first.
+    pub fn model_names(&self) -> Vec<String> {
+        self.dashboard
+            .snapshot()
+            .map(|snapshot| {
+                snapshot
+                    .data
+                    .models
+                    .iter()
+                    .map(|row: &ModelBreakdown| row.model.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn selected_model(&self) -> Option<&str> {
+        self.selected_model.as_deref()
+    }
+
+    pub fn set_model(&mut self, model: Option<String>, cx: &mut Context<Self>) {
+        if self.selected_model == model {
+            return;
+        }
+        self.selected_model = model;
+        // Selecting a model filters what is already fetched. It deliberately
+        // does not refetch: the numbers must stay consistent with the rows.
+        cx.notify();
+    }
+
+    /// The summary for the selected model, or the whole window.
+    pub fn filtered_summary(&self) -> Option<crate::domain::usage::UsageSummary> {
+        self.summary_for(self.dashboard.range)
+    }
+
+    /// Totals and series for an explicit window.
+    ///
+    /// Today asks for `TodayUtc` regardless of the range the Dashboard is set to:
+    /// the page is about today, and its numbers must not change when someone
+    /// leaves a 30-day range on another tab.
+    pub fn summary_for(&self, range: TimeRange) -> Option<UsageSummary> {
+        let snapshot = self.dashboard.snapshot()?;
+        let spans = usage::window(&snapshot.data.spans, range, snapshot.fetched_at);
+        Some(usage::summarize_window_for(
+            &spans,
+            self.selected_model.as_deref(),
+            range,
+            snapshot.fetched_at,
+        ))
+    }
+
+    /// Per-model rows for an explicit window, unfiltered by the model selector.
+    ///
+    /// The rows exist so a reader can see which model to filter to, so hiding
+    /// the others would defeat them.
+    pub fn models_for(&self, range: TimeRange) -> Vec<ModelBreakdown> {
+        let Some(snapshot) = self.dashboard.snapshot() else {
+            return Vec::new();
+        };
+        let spans = usage::window(&snapshot.data.spans, range, snapshot.fetched_at);
+        usage::breakdown_by_model(&spans)
     }
 
     /// Requests a refresh unless one is already running.

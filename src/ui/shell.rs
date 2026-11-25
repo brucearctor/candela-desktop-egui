@@ -8,10 +8,10 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::ThemeMode;
 use gpui_kit::component::sidebar::{Sidebar, SidebarMenu, SidebarMenuItem};
-use gpui_kit::component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::*;
 
-use crate::ui::pages::today;
+use crate::ui::pages::{dashboard, today};
 use crate::ui::store::DashboardStore;
 use crate::ui::theme;
 
@@ -203,30 +203,13 @@ impl Shell {
     }
 
     fn page_body(&self, cx: &mut Context<Self>) -> AnyElement {
-        let page = self.page;
-
         v_flex()
             .flex_1()
             .h_full()
+            .min_w_0()
             .overflow_hidden()
             .bg(cx.theme().background)
-            .child(
-                v_flex()
-                    .gap_1()
-                    .px_8()
-                    .pt_6()
-                    .pb_4()
-                    .border_b_1()
-                    .border_color(cx.theme().border)
-                    .child(div().text_2xl().font_semibold().child(page.label()))
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(page.purpose()),
-                    ),
-            )
-            .child(content(page, &self.store, cx))
+            .child(content(self.page, &self.store, cx))
             .into_any_element()
     }
 }
@@ -236,6 +219,7 @@ impl Shell {
 fn content(page: Page, store: &Entity<DashboardStore>, cx: &App) -> AnyElement {
     match page {
         Page::Today => today::render(store, cx),
+        Page::Dashboard => dashboard::render(store, cx),
         _ => v_flex()
             .flex_1()
             .w_full()

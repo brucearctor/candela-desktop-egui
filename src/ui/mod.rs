@@ -4,3 +4,4 @@ pub mod pages;
 pub mod shell;
 pub mod store;
 pub mod theme;
+pub mod widgets;

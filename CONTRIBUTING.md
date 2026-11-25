@@ -66,3 +66,12 @@ domain/    pure types and state transitions      (depends on nothing local)
 - `ui/` renders. It reads state, sends intents, and never does IO itself.
 
 A view that needs to fetch goes through a service entity, not through `reqwest`.
+
+### Two GPUI footguns worth knowing before you hit them
+
+- **`use super::*` in a `#[cfg(test)] mod tests` inside a UI file breaks the
+  build.** UI modules glob `gpui_kit::*`, which includes GPUI's own `test` macro;
+  re-globbing it in the child shadows the builtin attribute and the compiler
+  reports a recursion limit error. Import the specific items a test needs.
+- **A key binding with no focused element does nothing.** Any view that owns
+  bindings must track a focus handle and take focus.

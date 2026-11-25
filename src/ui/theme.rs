@@ -29,6 +29,10 @@ pub struct Palette {
     pub warning: u32,
     pub error: u32,
     pub info: u32,
+    /// Metric colours for the charts: cost, tokens, calls.
+    pub chart_cost: u32,
+    pub chart_tokens: u32,
+    pub chart_calls: u32,
 }
 
 pub const DARK: Palette = Palette {
@@ -48,6 +52,9 @@ pub const DARK: Palette = Palette {
     warning: 0xfbbf24,
     error: 0xf87171,
     info: 0x60a5fa,
+    chart_cost: 0x4ade80,
+    chart_tokens: 0x60a5fa,
+    chart_calls: 0xa78bfa,
 };
 
 pub const LIGHT: Palette = Palette {
@@ -69,6 +76,9 @@ pub const LIGHT: Palette = Palette {
     warning: 0xb45309,
     error: 0xdc2626,
     info: 0x2563eb,
+    chart_cost: 0x16a34a,
+    chart_tokens: 0x2563eb,
+    chart_calls: 0x7c3aed,
 };
 
 impl Palette {
@@ -200,6 +210,15 @@ pub fn apply(mode: ThemeMode, cx: &mut App) {
     // on `colors` still paints in the library's blue. Rebuilding the tokens from
     // the colours keeps the two halves of the theme agreeing.
     theme.tokens = theme.colors.into();
+}
+
+/// The app's secondary surface, the band behind page headers.
+///
+/// This is the theme's `sidebar` colour rather than a separate palette entry:
+/// in this design system that token already means "surface behind the page", and
+/// two names for one surface is how a header and a sidebar drift apart.
+pub fn surface(app: &App) -> Hsla {
+    app.theme().colors.sidebar
 }
 
 /// The palette a reader sees, for tests that assert the theme is actually dark.

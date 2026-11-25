@@ -176,6 +176,51 @@ pub fn summarize(spans: &[SpanRecord]) -> UsageSummary {
     summary
 }
 
+/// Totals plus the three chart series for a window.
+pub fn summarize_window(spans: &[SpanRecord], range: TimeRange, now: Timestamp) -> UsageSummary {
+    let mut summary = summarize(spans);
+    summary.cost_over_time = super::series::series(spans, range, now, |span| span.cost_usd);
+    summary.tokens_over_time =
+        super::series::series(spans, range, now, |span| span.total_tokens as f64);
+    summary.calls_over_time = super::series::series(spans, range, now, |_| 1.0);
+    summary
+}
+
+/// Spans inside a window, newest first.
+pub fn window(spans: &[SpanRecord], range: TimeRange, now: Timestamp) -> Vec<SpanRecord> {
+    let start = range.start(now);
+    let mut out: Vec<SpanRecord> = spans
+        .iter()
+        .filter(|span| span.timestamp >= start)
+        .cloned()
+        .collect();
+    out.sort_by_key(|span| std::cmp::Reverse(span.timestamp));
+    out
+}
+
+/// Totals and series for one model, or the whole window when `model` is `None`.
+///
+/// The model filter is a view of the same fetch, not a second request: the rows
+/// and the cards cannot disagree about what was fetched.
+pub fn summarize_window_for(
+    spans: &[SpanRecord],
+    model: Option<&str>,
+    range: TimeRange,
+    now: Timestamp,
+) -> UsageSummary {
+    match model {
+        Some(model) => {
+            let filtered: Vec<SpanRecord> = spans
+                .iter()
+                .filter(|span| span.model == model)
+                .cloned()
+                .collect();
+            summarize_window(&filtered, range, now)
+        }
+        None => summarize_window(spans, range, now),
+    }
+}
+
 /// Groups spans by model, sorted by cost descending so the expensive rows are
 /// the ones a reader sees first.
 pub fn breakdown_by_model(spans: &[SpanRecord]) -> Vec<ModelBreakdown> {
@@ -261,6 +306,60 @@ mod tests {
         assert_eq!(summary.total_tokens(), 300);
         assert_eq!(summary.total_cost_usd, 2.0);
         assert_eq!(summary.avg_latency_ms, 200.0);
+    }
+
+    #[test]
+    fn a_model_filter_narrows_totals_and_series_together() {
+        let now: Timestamp = "2026-11-25T00:00:00Z".parse().unwrap();
+        let spans = vec![
+            SpanRecord {
+                timestamp: "2026-11-24T12:00:00Z".parse().unwrap(),
+                ..span("keep", 2.0, 10.0)
+            },
+            SpanRecord {
+                model: "other".into(),
+                timestamp: "2026-11-24T13:00:00Z".parse().unwrap(),
+                ..span("drop", 5.0, 10.0)
+            },
+        ];
+
+        let all = summarize_window_for(&spans, None, TimeRange::Last7d, now);
+        let only = summarize_window_for(&spans, Some("keep"), TimeRange::Last7d, now);
+
+        assert_eq!(all.total_calls, 2);
+        assert_eq!(only.total_calls, 1);
+        assert_eq!(only.total_cost_usd, 2.0);
+        assert_eq!(
+            only.cost_over_time.iter().map(|p| p.value).sum::<f64>(),
+            2.0
+        );
+    }
+
+    #[test]
+    fn summarize_window_fills_all_three_series() {
+        let now: Timestamp = "2026-11-25T00:00:00Z".parse().unwrap();
+        let summary = summarize_window(
+            &[SpanRecord {
+                timestamp: "2026-11-24T12:00:00Z".parse().unwrap(),
+                ..span("a", 0.5, 10.0)
+            }],
+            TimeRange::Last7d,
+            now,
+        );
+
+        assert_eq!(summary.cost_over_time.len(), 28);
+        assert_eq!(summary.tokens_over_time.len(), 28);
+        assert_eq!(summary.calls_over_time.len(), 28);
+        // Totals still come from the spans, not from the buckets.
+        assert_eq!(summary.total_calls, 1);
+        assert_eq!(
+            summary.cost_over_time.iter().map(|p| p.value).sum::<f64>(),
+            0.5
+        );
+        assert_eq!(
+            summary.calls_over_time.iter().map(|p| p.value).sum::<f64>(),
+            1.0
+        );
     }
 
     #[test]
