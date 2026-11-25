@@ -198,7 +198,13 @@ fn body(store: &Entity<DashboardStore>, dashboard: &Dashboard, cx: &App) -> AnyE
             widgets::ChartSpec {
                 id: "chart-calls",
                 title: "Calls Over Time",
-                subtitle: Some(format!("{} total", summary.total_calls)),
+                subtitle: Some(if data.team_mode {
+                    // The server reports one call total, not a series. Saying so
+                    // keeps a flat line from reading as a measurement.
+                    format!("{} total · evenly spread", summary.total_calls)
+                } else {
+                    format!("{} total", summary.total_calls)
+                }),
                 range: dashboard.range,
                 points: &summary.calls_over_time,
                 color: call_color,

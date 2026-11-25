@@ -262,7 +262,7 @@ impl DashboardStore {
         .detach();
 
         if let Some(base) = self.team_base() {
-            self.fetch_allowance(base, cx);
+            self.fetch_team(base, cx);
         }
 
         cx.notify();
@@ -306,11 +306,13 @@ impl DashboardStore {
         (!remote.is_empty()).then(|| remote.to_owned())
     }
 
-    /// Fetches the server-side budget and grants.
+    /// Fetches the team backend's own usage, models and allowance.
     ///
     /// Runs off the UI thread: it refreshes the ADC token first, which is a
-    /// network call on a cold start.
-    fn fetch_allowance(&mut self, base: String, cx: &mut Context<Self>) {
+    /// network call on a cold start. The response replaces the snapshot rather
+    /// than merging with it, because team numbers and this machine's numbers are
+    /// different populations and adding them would be nonsense.
+    fn fetch_team(&mut self, base: String, cx: &mut Context<Self>) {
         if self.allowance_in_flight {
             return;
         }
@@ -320,6 +322,7 @@ impl DashboardStore {
             crate::domain::dashboard::UserScope::Global => "global".to_owned(),
             crate::domain::dashboard::UserScope::Personal => String::new(),
         };
+        let range = self.dashboard.range;
 
         let task = cx.background_executor().spawn(async move {
             let mut auth = AuthService::new(ServicePaths::from_env());
@@ -327,27 +330,31 @@ impl DashboardStore {
                 .token(Timestamp::now())
                 .map_err(|error| crate::services::rpc::RpcError::Transport(error.to_string()))?;
             let client = ConnectClient::with_base_url(base).with_bearer(token.access_token);
-            team::fetch_allowance(&client, "", &environment, Timestamp::now())
+            team::fetch(&client, "", &environment, range, Timestamp::now())
         });
 
         cx.spawn(async move |this, cx| {
             let outcome = task.await;
             this.update(cx, |this, cx| {
                 this.allowance_in_flight = false;
+
                 match outcome {
-                    Ok(Some(allowance)) => {
-                        if let crate::domain::dashboard::Phase::Ready(snapshot)
-                        | crate::domain::dashboard::Phase::Stale { snapshot, .. } =
-                            &mut this.dashboard.phase
-                            && let Some(data) = std::sync::Arc::get_mut(&mut snapshot.data)
-                        {
-                            data.allowance = allowance;
-                            data.team_mode = true;
-                        }
+                    Ok(dashboard) => {
+                        this.dashboard.succeed(
+                            crate::domain::dashboard::TelemetrySnapshot {
+                                summary: dashboard.summary,
+                                models: dashboard.models,
+                                // The dashboard RPC returns aggregates, not
+                                // individual spans; the trace table needs the
+                                // span-level RPC, which is not wired yet.
+                                spans: Vec::new(),
+                                allowance: dashboard.allowance.unwrap_or_default(),
+                                team_mode: true,
+                            },
+                            Timestamp::now(),
+                        );
                         this.check_alerts();
                     }
-                    // No budget configured on the server is a legitimate answer.
-                    Ok(None) => {}
                     Err(error) => {
                         this.dashboard
                             .fail(crate::domain::dashboard::TelemetryError::Unreachable(

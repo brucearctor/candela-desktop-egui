@@ -8,11 +8,144 @@
 use jiff::Timestamp;
 
 use crate::domain::budget::{Allowance, Budget, Grant};
+use crate::domain::series;
+use crate::domain::usage::{ModelBreakdown, TimeRange, TimeSeriesPoint, UsageSummary};
 use crate::protos::candela::types::BudgetPeriod;
 use crate::protos::candela::v1::{GetDashboardDataRequest, GetDashboardDataResponse};
 use crate::services::rpc::{ConnectClient, RpcError};
 
 pub const SERVICE: &str = "candela.v1.DashboardService";
+
+/// What the team backend reports for a window.
+pub struct TeamDashboard {
+    pub summary: UsageSummary,
+    pub models: Vec<ModelBreakdown>,
+    pub allowance: Option<Allowance>,
+    /// True when the server reported no usage at all.
+    pub empty: bool,
+}
+
+/// Fetches usage and the allowance in one call.
+///
+/// The same RPC answers both, so a team user sees numbers that cannot disagree
+/// with each other.
+pub fn fetch(
+    client: &ConnectClient,
+    project_id: &str,
+    environment: &str,
+    range: TimeRange,
+    now: Timestamp,
+) -> Result<TeamDashboard, RpcError> {
+    let response: GetDashboardDataResponse = client.unary(
+        SERVICE,
+        "GetDashboardData",
+        &GetDashboardDataRequest {
+            project_id: project_id.to_owned(),
+            environment: environment.to_owned(),
+            include_budget: true,
+            ..Default::default()
+        },
+    )?;
+
+    Ok(dashboard_from(&response, range, now))
+}
+
+/// Maps a response into domain values.
+pub fn dashboard_from(
+    response: &GetDashboardDataResponse,
+    range: TimeRange,
+    now: Timestamp,
+) -> TeamDashboard {
+    let models: Vec<ModelBreakdown> = response
+        .models
+        .iter()
+        .map(|raw| ModelBreakdown {
+            model: raw.model.clone(),
+            provider: raw.provider.clone(),
+            call_count: count(raw.call_count),
+            input_tokens: count(raw.input_tokens),
+            output_tokens: count(raw.output_tokens),
+            cost_usd: raw.cost_usd,
+            avg_latency_ms: raw.avg_latency_ms,
+            // The dashboard response carries no list price; the catalog does.
+            input_price_per_million: None,
+            output_price_per_million: None,
+            cache_read_tokens: count(raw.cache_read_tokens),
+            cache_creation_tokens: count(raw.cache_creation_tokens),
+        })
+        .collect();
+
+    let summary = match response.summary.as_option() {
+        Some(raw) => UsageSummary {
+            total_calls: count(raw.total_llm_calls),
+            total_input_tokens: count(raw.total_input_tokens),
+            total_output_tokens: count(raw.total_output_tokens),
+            total_cost_usd: raw.total_cost_usd,
+            avg_latency_ms: raw.avg_latency_ms,
+            cost_over_time: points(&raw.cost_over_time, range),
+            tokens_over_time: points(&raw.tokens_over_time, range),
+            // The response carries no per-call series. Flutter spread the call
+            // total across the window to draw this chart; the same shape is kept
+            // so the dashboard has three panels, and the spread is labelled as a
+            // spread in the UI rather than passed off as measurements.
+            calls_over_time: spread_calls(count(raw.total_llm_calls), range, now),
+        },
+        None => UsageSummary {
+            calls_over_time: spread_calls(0, range, now),
+            ..UsageSummary::default()
+        },
+    };
+
+    TeamDashboard {
+        empty: summary.total_calls == 0 && models.is_empty(),
+        summary,
+        models,
+        allowance: allowance_from(response, now),
+    }
+}
+
+fn count(value: i64) -> u64 {
+    u64::try_from(value).unwrap_or(0)
+}
+
+/// Maps server points, labelling each by the window it belongs to.
+fn points(
+    raw: &[crate::protos::candela::v1::TimeSeriesPoint],
+    range: TimeRange,
+) -> Vec<TimeSeriesPoint> {
+    raw.iter()
+        .map(|point| {
+            let label = point
+                .timestamp
+                .parse::<Timestamp>()
+                .map(|at| series::label(at, range))
+                .unwrap_or_else(|_| point.timestamp.clone());
+
+            TimeSeriesPoint {
+                label,
+                value: point.value,
+            }
+        })
+        .collect()
+}
+
+/// Evenly distributes a call total across the window's buckets.
+fn spread_calls(total: u64, range: TimeRange, now: Timestamp) -> Vec<TimeSeriesPoint> {
+    let buckets = series::bucket_count(range);
+    let width = series::bucket_width_ms(range);
+    let start = range.start(now).as_millisecond();
+    let average = total as f64 / buckets as f64;
+
+    (0..buckets)
+        .map(|index| {
+            let at = Timestamp::from_millisecond(start + width * index as i64).unwrap_or(now);
+            TimeSeriesPoint {
+                label: series::label(at, range),
+                value: average,
+            }
+        })
+        .collect()
+}
 
 /// Fetches the allowance for this user.
 ///
@@ -96,6 +229,7 @@ mod tests {
     use super::*;
     use crate::protos::candela::types::{BudgetGrant, UserBudget};
     use crate::protos::candela::v1::get_dashboard_data_response::BudgetContext;
+    use crate::protos::candela::v1::{GetUsageSummaryResponse, ModelUsage};
     use buffa::Message as _;
     use buffa::MessageField;
     use std::io::{Read, Write};
@@ -135,6 +269,135 @@ mod tests {
             }],
             ..Default::default()
         }
+    }
+
+    fn usage_response() -> GetDashboardDataResponse {
+        let mut response = response(Some(context()));
+
+        response.summary = MessageField::some(GetUsageSummaryResponse {
+            total_llm_calls: 42,
+            total_input_tokens: 1_000,
+            total_output_tokens: 400,
+            total_cost_usd: 2.5,
+            avg_latency_ms: 850.0,
+            cost_over_time: vec![
+                crate::protos::candela::v1::TimeSeriesPoint {
+                    timestamp: "2026-11-19T00:00:00Z".into(),
+                    value: 0.5,
+                    ..Default::default()
+                },
+                crate::protos::candela::v1::TimeSeriesPoint {
+                    timestamp: "2026-11-24T00:00:00Z".into(),
+                    value: 2.0,
+                    ..Default::default()
+                },
+            ],
+            tokens_over_time: vec![crate::protos::candela::v1::TimeSeriesPoint {
+                timestamp: "2026-11-24T00:00:00Z".into(),
+                value: 1_400.0,
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+
+        response.models = vec![
+            ModelUsage {
+                model: "claude-opus-4".into(),
+                provider: "anthropic".into(),
+                call_count: 30,
+                input_tokens: 800,
+                output_tokens: 300,
+                cost_usd: 2.0,
+                avg_latency_ms: 900.0,
+                cache_read_tokens: 200,
+                cache_creation_tokens: 50,
+                ..Default::default()
+            },
+            ModelUsage {
+                model: "gemini-2.5-pro".into(),
+                provider: "google".into(),
+                call_count: 12,
+                input_tokens: 200,
+                output_tokens: 100,
+                cost_usd: 0.5,
+                avg_latency_ms: 600.0,
+                ..Default::default()
+            },
+        ];
+
+        response
+    }
+
+    #[test]
+    fn the_usage_summary_maps_to_totals_and_series() {
+        let now = at("2026-11-25T12:00:00Z");
+        let dashboard = dashboard_from(&usage_response(), TimeRange::Last7d, now);
+
+        assert!(!dashboard.empty);
+        assert_eq!(dashboard.summary.total_calls, 42);
+        assert_eq!(dashboard.summary.total_input_tokens, 1_000);
+        assert_eq!(dashboard.summary.total_output_tokens, 400);
+        assert_eq!(dashboard.summary.total_cost_usd, 2.5);
+        assert_eq!(dashboard.summary.avg_latency_ms, 850.0);
+
+        assert_eq!(dashboard.summary.cost_over_time.len(), 2);
+        assert_eq!(dashboard.summary.cost_over_time[1].value, 2.0);
+        // Labels are the window's own, so the chart axis matches the range.
+        assert!(!dashboard.summary.cost_over_time[0].label.is_empty());
+        assert_eq!(dashboard.summary.tokens_over_time[0].value, 1_400.0);
+    }
+
+    #[test]
+    fn per_model_rows_keep_the_servers_counters() {
+        let now = at("2026-11-25T12:00:00Z");
+        let dashboard = dashboard_from(&usage_response(), TimeRange::Last7d, now);
+
+        assert_eq!(dashboard.models.len(), 2);
+        let opus = &dashboard.models[0];
+        assert_eq!(opus.model, "claude-opus-4");
+        assert_eq!(opus.call_count, 30);
+        assert_eq!(opus.total_tokens(), 1_100);
+        assert_eq!(opus.cache_read_tokens, 200);
+        assert_eq!(opus.cache_hit_rate(), Some(0.2));
+        assert_eq!(
+            opus.input_price_per_million, None,
+            "the dashboard response carries no list price"
+        );
+    }
+
+    #[test]
+    fn the_call_series_is_a_labelled_even_spread() {
+        let now = at("2026-11-25T12:00:00Z");
+        let dashboard = dashboard_from(&usage_response(), TimeRange::Last7d, now);
+
+        let calls = &dashboard.summary.calls_over_time;
+        assert_eq!(calls.len(), series::bucket_count(TimeRange::Last7d));
+        let total: f64 = calls.iter().map(|point| point.value).sum();
+        assert!(
+            (total - 42.0).abs() < 0.001,
+            "the spread must add up, got {total}"
+        );
+    }
+
+    #[test]
+    fn a_response_without_usage_is_empty_rather_than_zero_filled() {
+        let now = at("2026-11-25T12:00:00Z");
+        let dashboard = dashboard_from(&response(None), TimeRange::Last7d, now);
+
+        assert!(dashboard.empty);
+        assert_eq!(dashboard.summary.total_calls, 0);
+        assert!(dashboard.models.is_empty());
+    }
+
+    #[test]
+    fn negative_counters_from_the_wire_do_not_wrap() {
+        let mut response = usage_response();
+        if let Some(summary) = response.summary.as_option_mut() {
+            summary.total_input_tokens = -5;
+        }
+
+        let dashboard = dashboard_from(&response, TimeRange::Last7d, at("2026-11-25T12:00:00Z"));
+        assert_eq!(dashboard.summary.total_input_tokens, 0);
     }
 
     #[test]
@@ -260,6 +523,62 @@ mod tests {
             "team mode must carry the access token: {head}"
         );
         assert!(!body.is_empty(), "the request must encode include_budget");
+    }
+
+    /// The whole team path over real HTTP and real protobuf: usage, models and
+    /// budget arrive in one response, the way the server sends them.
+    #[test]
+    fn fetch_maps_usage_models_and_budget_in_one_round_trip() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let body = usage_response().encode_to_vec();
+
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buffer = vec![0u8; 16 * 1024];
+                let read = stream.read(&mut buffer).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buffer[..read]).to_string();
+                let length = head
+                    .lines()
+                    .find_map(|line| {
+                        line.to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                            .and_then(|value| value.trim().parse::<usize>().ok())
+                    })
+                    .unwrap_or(0);
+                let already =
+                    read.saturating_sub(head.find("\r\n\r\n").map(|i| i + 4).unwrap_or(0));
+                let mut rest = vec![0u8; length.saturating_sub(already)];
+                if !rest.is_empty() {
+                    let _ = stream.read_exact(&mut rest);
+                }
+
+                let mut reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/proto\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                )
+                .into_bytes();
+                reply.extend_from_slice(&body);
+                let _ = stream.write_all(&reply);
+            }
+        });
+
+        let client = ConnectClient::with_base_url(format!("http://127.0.0.1:{port}"))
+            .with_bearer("ya29.team");
+        let dashboard = fetch(
+            &client,
+            "proj",
+            "global",
+            TimeRange::Last7d,
+            at("2026-11-25T12:00:00Z"),
+        )
+        .unwrap();
+
+        assert_eq!(dashboard.summary.total_calls, 42);
+        assert_eq!(dashboard.models.len(), 2);
+        assert_eq!(dashboard.models[0].model, "claude-opus-4");
+        assert_eq!(dashboard.allowance.unwrap().budget.unwrap().spent_usd, 7.5);
+        assert!(!dashboard.empty);
     }
 
     #[test]
