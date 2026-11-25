@@ -16,4 +16,6 @@ pub mod process;
 pub mod search;
 pub mod series;
 pub mod traces;
+pub mod update;
 pub mod usage;
+pub mod version;

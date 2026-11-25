@@ -16,9 +16,12 @@ use gpui_kit::*;
 
 use crate::domain::config::{CacheTtl, CachingMode};
 use crate::domain::format;
+use crate::domain::update::{InstallChannel, UpdateStatus};
 use crate::services::autostart;
+use crate::services::brew;
 use crate::services::config_edit;
 use crate::services::ide;
+use crate::services::update;
 use crate::ui::store::DashboardStore;
 use crate::ui::widgets;
 
@@ -51,6 +54,11 @@ pub struct SettingsPage {
     ide_scanning: bool,
     /// Last outcome of the start-at-login toggle.
     login_status: Option<(bool, String)>,
+    /// Last release check, if one has run.
+    update_check: Option<update::Check>,
+    update_running: bool,
+    /// Outcome of an attempted brew upgrade.
+    upgrade_status: Option<(bool, String)>,
     focus: FocusHandle,
 }
 
@@ -84,8 +92,89 @@ impl SettingsPage {
             ide_projects: Vec::new(),
             ide_scanning: false,
             login_status: None,
+            update_check: None,
+            update_running: false,
+            upgrade_status: None,
             focus: cx.focus_handle(),
         }
+    }
+
+    /// Asks the release feed whether a newer version exists, off the UI thread.
+    pub fn check_for_updates(&mut self, cx: &mut Context<Self>) {
+        if self.update_running {
+            return;
+        }
+        self.update_running = true;
+        self.update_check = Some(update::Check {
+            status: UpdateStatus::Checking,
+            latest: None,
+            error: None,
+        });
+        cx.notify();
+
+        let current = update::current_version().to_owned();
+
+        cx.spawn(async move |this, cx| {
+            let check = cx
+                .background_executor()
+                .spawn(async move { update::check(update::RELEASE_FEED, &current) })
+                .await;
+
+            this.update(cx, |this, cx| {
+                this.update_running = false;
+                this.update_check = Some(check);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Upgrades through Homebrew, when this is a Homebrew install with brew
+    /// present.
+    pub fn upgrade(&mut self, cx: &mut Context<Self>) {
+        let paths = crate::services::paths::Paths::from_env();
+
+        if !brew::is_installed(&paths) {
+            self.upgrade_status = Some((
+                false,
+                "Homebrew is not installed here. Update by hand from the releases page.".to_owned(),
+            ));
+            cx.notify();
+            return;
+        }
+
+        self.upgrade_status = Some((true, "upgrading…".to_owned()));
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let outcome = cx
+                .background_executor()
+                .spawn(async move { brew::upgrade_cask(&paths, crate::domain::update::CASK) })
+                .await;
+
+            this.update(cx, |this, cx| {
+                this.upgrade_status = Some(match outcome {
+                    Ok(()) => (
+                        true,
+                        "upgraded. Restart Candela to run the new version.".to_owned(),
+                    ),
+                    Err(error) => (false, error.to_string()),
+                });
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Which channel this copy came from.
+    pub fn channel(&self) -> InstallChannel {
+        let executable = std::env::current_exe().unwrap_or_default();
+        crate::domain::update::detect_channel(
+            &executable,
+            brew::has_cask_receipt("candela-desktop"),
+        )
     }
 
     /// The current autostart state, for the toggle and for tests.
@@ -258,6 +347,7 @@ impl Render for SettingsPage {
                     .overflow_y_scrollbar()
                     .child(self.connection_section(&config, cx))
                     .child(self.login_section(cx))
+                    .child(self.update_section(cx))
                     .child(self.ide_section(cx))
                     .child(self.caching_section(&config, cx))
                     .child(self.optimizations_section(&config, cx))
@@ -352,6 +442,98 @@ impl SettingsPage {
                     div().into_any_element(),
                     cx,
                 )),
+        )
+    }
+
+    /// Version and update affordance.
+    fn update_section(&self, cx: &mut Context<Self>) -> AnyElement {
+        let channel = self.channel();
+        let status = self
+            .update_check
+            .as_ref()
+            .map(|check| check.status)
+            .unwrap_or(UpdateStatus::Idle);
+
+        let mut body = v_flex()
+            .gap_2()
+            .child(kv("Version", update::current_version().to_owned(), cx))
+            .child(kv("Installed via", channel.label().to_owned(), cx))
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(match status {
+                                UpdateStatus::Available => cx.theme().warning,
+                                UpdateStatus::Error => cx.theme().danger,
+                                _ => cx.theme().muted_foreground,
+                            })
+                            .child(match (&self.update_check, status) {
+                                (Some(check), UpdateStatus::Available) => format!(
+                                    "{} available",
+                                    check.latest.clone().unwrap_or_default()
+                                ),
+                                (Some(check), UpdateStatus::Error) => check
+                                    .error
+                                    .clone()
+                                    .unwrap_or_else(|| status.label().to_owned()),
+                                _ => status.label().to_owned(),
+                            }),
+                    )
+                    .child(
+                        Button::new("update-check")
+                            .label(if self.update_running {
+                                "Checking…"
+                            } else {
+                                "Check now"
+                            })
+                            .small()
+                            .outline()
+                            .on_click(cx.listener(|this, _, _, cx| this.check_for_updates(cx))),
+                    )
+                    .when(
+                        status == UpdateStatus::Available && channel.can_self_upgrade(),
+                        |this| {
+                            this.child(
+                                Button::new("update-upgrade")
+                                    .label("Upgrade")
+                                    .small()
+                                    .primary()
+                                    .on_click(cx.listener(|this, _, _, cx| this.upgrade(cx))),
+                            )
+                        },
+                    ),
+            );
+
+        if status == UpdateStatus::Available && !channel.can_self_upgrade() {
+            body = body.child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(channel.instructions()),
+            );
+        }
+
+        if let Some((ok, text)) = &self.upgrade_status {
+            body = body.child(
+                div()
+                    .text_xs()
+                    .text_color(if *ok {
+                        cx.theme().success
+                    } else {
+                        cx.theme().danger
+                    })
+                    .child(text.clone()),
+            );
+        }
+
+        section(
+            "Updates",
+            "The check reads the public releases feed. Only a Homebrew install can upgrade itself.",
+            cx,
+            body,
         )
     }
 

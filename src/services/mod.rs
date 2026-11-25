@@ -2,6 +2,7 @@
 
 pub mod auth;
 pub mod autostart;
+pub mod brew;
 pub mod catalog;
 pub mod config;
 pub mod config_edit;
@@ -15,3 +16,4 @@ pub mod process;
 pub mod rpc;
 pub mod team;
 pub mod tray;
+pub mod update;
