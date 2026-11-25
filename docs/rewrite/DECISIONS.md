@@ -163,3 +163,26 @@ Three shapes the wire forced:
 Known gap: the same response also carries a usage summary and per-model rows, and
 those are not mapped yet. Budget cards are correct in team mode; the call list is
 still the machine's own.
+
+## D16 — Notifications go over D-Bus, not through GTK
+
+`org.freedesktop.Notifications` via notify-rust needs no main loop, no thread
+affinity and no GTK. A GTK-based notification or tray library wants the main
+thread, which GPUI already owns, so leaning on it would have meant fighting the
+framework for the thing the framework is built around.
+
+The notifier is a trait with a recording implementation, which is what lets the
+alert path be asserted end to end: seeded budget at 85%, one banner, a second poll
+silent, a new period re-arming.
+
+## D17 — GPUI has no close veto, so the tray design has to change
+
+The platform trait exposes `on_close`, which fires after the window closes. There
+is no way to intercept and hide instead, and once the last window is gone the
+event loop is finished. So the Flutter behaviour ("close hides, tray icon brings
+it back") cannot be reproduced by intercepting close alone.
+
+The reachable shape is a StatusNotifierItem on D-Bus (`ksni`, pure Rust, no GTK)
+that owns the Show and Quit menu items, plus a window that is closed by the user
+only when they mean it. That is the next slice, and it is verifiable without a
+panel that renders tray icons: the item can be introspected over the session bus.
