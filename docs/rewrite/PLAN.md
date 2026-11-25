@@ -74,6 +74,20 @@ Each phase ends in a commit and a runnable binary.
 | 14 | Update check + brew channel | version banner appears |
 | 15 | Delete the Flutter tree, retarget README/CI | `main` is Rust only |
 
+## Status
+
+| # | Phase | State |
+| --- | --- | --- |
+| 0 | Toolchain, hooks, GPUI window | done |
+| 1 | Domain types + aggregation | done |
+| 2 | Config load/parse + validation | done |
+| 3 | Theme + shell + routing | done |
+| 4 | Local JSON client + fixture proxy | done |
+| 5 | Today page | done for solo mode; team budget/grants pending |
+| 6-15 | Dashboard through release | not started |
+
+Each row above is a commit. `git log --oneline` on `main` is the trail.
+
 ## Known gaps carried from the Flutter app
 
 - The local endpoint returns at most 200 spans covering the last seven days. A
