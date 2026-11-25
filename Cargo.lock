@@ -749,6 +749,7 @@ name = "candela-desktop"
 version = "0.9.0"
 dependencies = [
  "gpui-kit",
+ "jiff",
 ]
 
 [[package]]

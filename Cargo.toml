@@ -12,6 +12,10 @@ license = "Apache-2.0"
 # and assets, so the app lists one UI dependency.
 gpui-kit = "0.11"
 
+# Time. Chosen because gpui-component already depends on it, so the domain gets
+# honest instants without a second time crate at every boundary.
+jiff = "1"
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
