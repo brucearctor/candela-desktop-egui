@@ -17,13 +17,37 @@ use gpui_kit::*;
 use crate::domain::config::{CacheTtl, CachingMode};
 use crate::domain::format;
 use crate::services::config_edit;
+use crate::services::ide;
 use crate::ui::store::DashboardStore;
 use crate::ui::widgets;
+
+/// Where an IDE write goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum IdeTarget {
+    Continue,
+    Zed,
+    OpenDesign(std::path::PathBuf),
+}
+
+impl IdeTarget {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Continue => "Continue",
+            Self::Zed => "Zed",
+            Self::OpenDesign(_) => "Open Design",
+        }
+    }
+}
 
 pub struct SettingsPage {
     store: Entity<DashboardStore>,
     port_input: Entity<InputState>,
     message: Option<(bool, String)>,
+    /// Outcome of the last IDE write, shown under that section.
+    ide_status: Option<(bool, String)>,
+    /// Open Design projects found under the home directory.
+    ide_projects: Vec<std::path::PathBuf>,
+    ide_scanning: bool,
     focus: FocusHandle,
 }
 
@@ -53,8 +77,75 @@ impl SettingsPage {
             store,
             port_input,
             message: None,
+            ide_status: None,
+            ide_projects: Vec::new(),
+            ide_scanning: false,
             focus: cx.focus_handle(),
         }
+    }
+
+    /// The base URL an OpenAI-compatible client should use.
+    pub fn endpoint(&self, cx: &App) -> String {
+        format!("{}/v1", self.store.read(cx).proxy_url())
+    }
+
+    /// Configures Continue or Zed. Blocking file work runs off the UI thread.
+    pub fn write_ide(&mut self, target: IdeTarget, cx: &mut Context<Self>) {
+        let endpoint = self.endpoint(cx);
+        let paths = crate::services::paths::Paths::from_env();
+        let label = target.label();
+
+        cx.spawn(async move |this, cx| {
+            let outcome = cx
+                .background_executor()
+                .spawn(async move {
+                    match &target {
+                        IdeTarget::Continue => ide::write_continue(&paths, &endpoint),
+                        IdeTarget::Zed => ide::write_zed(&paths, &endpoint),
+                        IdeTarget::OpenDesign(root) => ide::write_open_design(root, &endpoint),
+                    }
+                })
+                .await;
+
+            this.update(cx, |this, cx| {
+                this.ide_status = Some(match outcome {
+                    Ok(outcome) => (true, format!("{label}: {}", outcome.label())),
+                    Err(error) => (false, error.to_string()),
+                });
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Scans the home directory for Open Design projects, off the UI thread.
+    pub fn detect_ide_projects(&mut self, cx: &mut Context<Self>) {
+        if self.ide_scanning {
+            return;
+        }
+        self.ide_scanning = true;
+        cx.notify();
+
+        let paths = crate::services::paths::Paths::from_env();
+
+        cx.spawn(async move |this, cx| {
+            let found = cx
+                .background_executor()
+                .spawn(async move {
+                    let home = paths.home_dir().ok()?;
+                    Some(ide::find_open_design_projects(&home, 3))
+                })
+                .await;
+
+            this.update(cx, |this, cx| {
+                this.ide_scanning = false;
+                this.ide_projects = found.unwrap_or_default();
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub fn message(&self) -> Option<(bool, String)> {
@@ -128,6 +219,7 @@ impl Render for SettingsPage {
                     .p_6()
                     .overflow_y_scrollbar()
                     .child(self.connection_section(&config, cx))
+                    .child(self.ide_section(cx))
                     .child(self.caching_section(&config, cx))
                     .child(self.optimizations_section(&config, cx))
                     .child(issues_section(&issues, cx))
@@ -221,6 +313,118 @@ impl SettingsPage {
                     div().into_any_element(),
                     cx,
                 )),
+        )
+    }
+
+    /// Configures the editors and tools that talk to the proxy.
+    fn ide_section(&self, cx: &mut Context<Self>) -> AnyElement {
+        let endpoint = self.endpoint(cx);
+        let mut body = v_flex()
+            .gap_3()
+            .child(field_row(
+                "Continue (VS Code, JetBrains)",
+                "Adds a Candela model entry to ~/.continue/config.json".to_owned(),
+                Button::new("ide-continue")
+                    .label("Configure")
+                    .small()
+                    .outline()
+                    .on_click(cx.listener(|this, _, _, cx| this.write_ide(IdeTarget::Continue, cx)))
+                    .into_any_element(),
+                cx,
+            ))
+            .child(field_row(
+                "Zed",
+                "Sets language_models.openai.api_url in ~/.config/zed/settings.json".to_owned(),
+                Button::new("ide-zed")
+                    .label("Configure")
+                    .small()
+                    .outline()
+                    .on_click(cx.listener(|this, _, _, cx| this.write_ide(IdeTarget::Zed, cx)))
+                    .into_any_element(),
+                cx,
+            ));
+
+        // Open Design needs a project root before it has anywhere to write.
+        let mut project_rows = v_flex().gap_2();
+        for (index, project) in self.ide_projects.iter().enumerate() {
+            let root = project.clone();
+            project_rows = project_rows.child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_ellipsis()
+                            .font_family("monospace")
+                            .text_xs()
+                            .child(project.display().to_string()),
+                    )
+                    .child(
+                        Button::new(ElementId::Name(format!("ide-od-{index}").into()))
+                            .label("Configure")
+                            .small()
+                            .ghost()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.write_ide(IdeTarget::OpenDesign(root.clone()), cx);
+                            })),
+                    ),
+            );
+        }
+
+        body = body.child(field_row(
+            "Open Design",
+            if self.ide_scanning {
+                "Looking for projects with a .od/ directory…".to_owned()
+            } else if self.ide_projects.is_empty() {
+                "No project found yet. Scan your home directory for one.".to_owned()
+            } else {
+                format!("{} project(s) found", self.ide_projects.len())
+            },
+            Button::new("ide-scan")
+                .label(if self.ide_scanning {
+                    "Scanning…"
+                } else {
+                    "Scan"
+                })
+                .small()
+                .outline()
+                .on_click(cx.listener(|this, _, _, cx| this.detect_ide_projects(cx)))
+                .into_any_element(),
+            cx,
+        ));
+
+        if !self.ide_projects.is_empty() {
+            body = body.child(project_rows);
+        }
+
+        body = body
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(format!("Endpoint: {endpoint}")),
+            )
+            .when_some(self.ide_status.clone(), |this, (ok, text)| {
+                this.child(
+                    div()
+                        .text_xs()
+                        .text_color(if ok {
+                            cx.theme().success
+                        } else {
+                            cx.theme().danger
+                        })
+                        .child(text),
+                )
+            });
+
+        section(
+            "IDE integration",
+            "Writes the proxy endpoint into tools that speak the OpenAI API. Existing entries and keys are preserved.",
+            cx,
+            body,
         )
     }
 
