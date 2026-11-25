@@ -108,6 +108,11 @@ impl DashboardStore {
         &self.config
     }
 
+    /// The proxy port this store talks to.
+    pub fn port(&self) -> u16 {
+        self.config.config.port
+    }
+
     pub fn proxy_url(&self) -> String {
         self.config.config.local_base_url()
     }

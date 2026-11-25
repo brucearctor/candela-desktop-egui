@@ -1,5 +1,6 @@
 //! One module per sidebar destination, plus the controls pages share.
 
+pub mod catalog;
 pub mod dashboard;
 pub mod today;
 pub mod traces;

@@ -1,5 +1,6 @@
 //! GPUI views. Reads state, sends intents, performs no IO.
 
+pub mod catalog_store;
 pub mod pages;
 pub mod shell;
 pub mod store;

@@ -11,7 +11,8 @@ use gpui_kit::component::sidebar::{Sidebar, SidebarMenu, SidebarMenuItem};
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::*;
 
-use crate::ui::pages::{dashboard, today, traces};
+use crate::ui::catalog_store::CatalogStore;
+use crate::ui::pages::{catalog, dashboard, today, traces};
 use crate::ui::store::DashboardStore;
 use crate::ui::theme;
 
@@ -118,6 +119,7 @@ pub struct Shell {
     page: Page,
     store: Entity<DashboardStore>,
     traces: Entity<traces::TracesPage>,
+    catalog: Entity<catalog::CatalogPage>,
     collapsed: bool,
     /// The shell holds focus so page shortcuts still fire after a click on
     /// empty chrome. Without a focused element GPUI has nowhere to dispatch a
@@ -147,10 +149,19 @@ impl Shell {
         let traces_store = store.clone();
         let traces = cx.new(|cx| traces::TracesPage::new(traces_store, window, cx));
 
+        let port = store.read(cx).port();
+        let catalog_store = cx.new(|cx| {
+            let mut store = CatalogStore::new(port);
+            store.start(cx);
+            store
+        });
+        let catalog = cx.new(|cx| catalog::CatalogPage::new(catalog_store, window, cx));
+
         Self {
             page: Page::Today,
             store,
             traces,
+            catalog,
             collapsed: false,
             focus: cx.focus_handle(),
             focused_once: false,
@@ -223,7 +234,13 @@ impl Shell {
             .min_w_0()
             .overflow_hidden()
             .bg(cx.theme().background)
-            .child(content(self.page, &self.store, &self.traces, cx))
+            .child(content(
+                self.page,
+                &self.store,
+                &self.traces,
+                &self.catalog,
+                cx,
+            ))
             .into_any_element()
     }
 }
@@ -234,12 +251,14 @@ fn content(
     page: Page,
     store: &Entity<DashboardStore>,
     traces: &Entity<traces::TracesPage>,
+    catalog: &Entity<catalog::CatalogPage>,
     cx: &App,
 ) -> AnyElement {
     match page {
         Page::Today => today::render(store, cx),
         Page::Dashboard => dashboard::render(store, cx),
         Page::Traces => traces.clone().into_any_element(),
+        Page::Catalog => catalog.clone().into_any_element(),
         _ => v_flex()
             .flex_1()
             .w_full()
