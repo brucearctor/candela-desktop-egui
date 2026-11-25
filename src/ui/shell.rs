@@ -1,0 +1,299 @@
+//! The application shell: navigation, and the slot each page renders into.
+//!
+//! Pages are not spawned on demand. A page that owns state (the dashboard, the
+//! traces table) is created once and kept alive, so flipping tabs does not throw
+//! away a fetch or a filter, which is how the Flutter app behaved with its
+//! keep-alive providers.
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::ThemeMode;
+use gpui_kit::component::sidebar::{Sidebar, SidebarMenu, SidebarMenuItem};
+use gpui_kit::component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::*;
+
+use crate::ui::theme;
+
+gpui_kit::actions!(
+    candela,
+    [
+        GoToday,
+        GoDiagnostics,
+        GoDashboard,
+        GoTraces,
+        GoSearch,
+        GoModels,
+        GoCatalog,
+        GoSettings
+    ]
+);
+
+/// Binds the page shortcuts. Ctrl+1 through Ctrl+8, in sidebar order, so the
+/// keyboard and the pointer agree on what "the fourth page" means.
+pub fn init(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("ctrl-1", GoToday, None),
+        KeyBinding::new("ctrl-2", GoDiagnostics, None),
+        KeyBinding::new("ctrl-3", GoDashboard, None),
+        KeyBinding::new("ctrl-4", GoTraces, None),
+        KeyBinding::new("ctrl-5", GoSearch, None),
+        KeyBinding::new("ctrl-6", GoModels, None),
+        KeyBinding::new("ctrl-7", GoCatalog, None),
+        KeyBinding::new("ctrl-8", GoSettings, None),
+    ]);
+}
+
+/// The navigation destinations, in the order the sidebar shows them.
+///
+/// Order matches the Flutter app: the state of the proxy comes before the
+/// dashboard because a reader who just installed the app needs to know whether
+/// anything is running at all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    Today,
+    Diagnostics,
+    Dashboard,
+    Traces,
+    Search,
+    Models,
+    Catalog,
+    Settings,
+}
+
+impl Page {
+    pub const ALL: [Self; 8] = [
+        Self::Today,
+        Self::Diagnostics,
+        Self::Dashboard,
+        Self::Traces,
+        Self::Search,
+        Self::Models,
+        Self::Catalog,
+        Self::Settings,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Today => "Today",
+            Self::Diagnostics => "Diagnostics",
+            Self::Dashboard => "Dashboard",
+            Self::Traces => "Traces",
+            Self::Search => "Search",
+            Self::Models => "Models",
+            Self::Catalog => "Catalog",
+            Self::Settings => "Settings",
+        }
+    }
+
+    pub fn icon(self) -> IconName {
+        match self {
+            Self::Today => IconName::Sun,
+            Self::Diagnostics => IconName::Stethoscope,
+            Self::Dashboard => IconName::ChartLine,
+            Self::Traces => IconName::Route,
+            Self::Search => IconName::Search,
+            Self::Models => IconName::Boxes,
+            Self::Catalog => IconName::Library,
+            Self::Settings => IconName::Settings,
+        }
+    }
+
+    /// What the page is for, shown until its port lands.
+    pub fn purpose(self) -> &'static str {
+        match self {
+            Self::Today => "Spend, budget and grants for today, with the model breakdown.",
+            Self::Diagnostics => "Auth, config, provider connectivity and runtime health checks.",
+            Self::Dashboard => "Usage over time with range and scope controls.",
+            Self::Traces => "Searchable span list with prompt and completion detail.",
+            Self::Search => "Full-text span search through the embedded dashboard.",
+            Self::Models => "Per-model cost, latency and cache efficiency.",
+            Self::Catalog => "Browse, enable and delete catalog entries.",
+            Self::Settings => "Config editor, mode switcher, caching, theme.",
+        }
+    }
+}
+
+pub struct Shell {
+    page: Page,
+    collapsed: bool,
+    /// The shell holds focus so page shortcuts still fire after a click on
+    /// empty chrome. Without a focused element GPUI has nowhere to dispatch a
+    /// key event from, and every binding silently stops working.
+    focus: FocusHandle,
+    focused_once: bool,
+}
+
+impl Shell {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        theme::apply(ThemeMode::Dark, cx);
+        Self {
+            page: Page::Today,
+            collapsed: false,
+            focus: cx.focus_handle(),
+            focused_once: false,
+        }
+    }
+
+    pub fn page(&self) -> Page {
+        self.page
+    }
+
+    pub fn navigate_to(&mut self, page: Page, cx: &mut Context<Self>) {
+        if self.page == page {
+            return;
+        }
+        self.page = page;
+        cx.notify();
+    }
+
+    fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let active = self.page;
+
+        Sidebar::new("candela-sidebar")
+            .w(px(216.))
+            .collapsible(false)
+            .collapsed(self.collapsed)
+            .child(
+                SidebarMenu::new().children(Page::ALL.into_iter().map(|page| {
+                    SidebarMenuItem::new(page.label())
+                        .icon(page.icon())
+                        .active(page == active)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.navigate_to(page, cx);
+                        }))
+                })),
+            )
+            .footer(
+                v_flex()
+                    .w_full()
+                    .gap_1()
+                    .px_3()
+                    .py_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(format!("v{}", env!("CARGO_PKG_VERSION"))),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child("GPUI rewrite"),
+                    ),
+            )
+    }
+
+    fn page_body(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let page = self.page;
+
+        v_flex()
+            .flex_1()
+            .h_full()
+            .overflow_hidden()
+            .bg(cx.theme().background)
+            .child(
+                v_flex()
+                    .gap_1()
+                    .px_8()
+                    .pt_6()
+                    .pb_4()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .child(div().text_2xl().font_semibold().child(page.label()))
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(page.purpose()),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .w_full()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(cx.theme().muted_foreground)
+                            .child("This page has not been ported yet."),
+                    ),
+            )
+    }
+}
+
+impl Render for Shell {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.focused_once {
+            self.focused_once = true;
+            window.focus(&self.focus, cx);
+        }
+
+        h_flex()
+            .track_focus(&self.focus)
+            .size_full()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .on_action(cx.listener(|this, _: &GoToday, _, cx| this.navigate_to(Page::Today, cx)))
+            .on_action(
+                cx.listener(|this, _: &GoDiagnostics, _, cx| {
+                    this.navigate_to(Page::Diagnostics, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &GoDashboard, _, cx| this.navigate_to(Page::Dashboard, cx)),
+            )
+            .on_action(cx.listener(|this, _: &GoTraces, _, cx| this.navigate_to(Page::Traces, cx)))
+            .on_action(cx.listener(|this, _: &GoSearch, _, cx| this.navigate_to(Page::Search, cx)))
+            .on_action(cx.listener(|this, _: &GoModels, _, cx| this.navigate_to(Page::Models, cx)))
+            .on_action(
+                cx.listener(|this, _: &GoCatalog, _, cx| this.navigate_to(Page::Catalog, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &GoSettings, _, cx| this.navigate_to(Page::Settings, cx)),
+            )
+            .child(self.sidebar(cx))
+            .child(
+                div()
+                    .h_full()
+                    .w(px(1.))
+                    .flex_shrink_0()
+                    .bg(cx.theme().border),
+            )
+            .child(self.page_body(cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Only `Page`: this module globs `gpui_kit::*`, and `use super::*` would
+    // re-import GPUI's `test` macro over the builtin attribute.
+    use super::Page;
+
+    #[test]
+    fn every_page_has_a_label_an_icon_and_a_purpose() {
+        for page in Page::ALL {
+            assert!(!page.label().is_empty());
+            assert!(!page.purpose().is_empty());
+        }
+    }
+
+    #[test]
+    fn labels_are_unique_so_the_sidebar_cannot_show_two_todays() {
+        let mut labels: Vec<_> = Page::ALL.iter().map(|page| page.label()).collect();
+        let count = labels.len();
+        labels.sort_unstable();
+        labels.dedup();
+        assert_eq!(labels.len(), count);
+    }
+
+    #[test]
+    fn diagnostics_comes_before_the_dashboard() {
+        let order: Vec<_> = Page::ALL.iter().map(|page| page.label()).collect();
+        let diagnostics = order.iter().position(|l| *l == "Diagnostics").unwrap();
+        let dashboard = order.iter().position(|l| *l == "Dashboard").unwrap();
+        assert!(diagnostics < dashboard);
+    }
+}
