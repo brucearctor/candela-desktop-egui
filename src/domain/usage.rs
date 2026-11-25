@@ -25,6 +25,10 @@ pub struct SpanRecord {
     pub status: SpanStatus,
     pub timestamp: Timestamp,
     pub name: String,
+    /// Prompt text, when the backend stores content. The local endpoint does
+    /// not; a team backend may.
+    pub input_content: Option<String>,
+    pub output_content: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -289,6 +293,8 @@ mod tests {
             status: SpanStatus::Ok,
             timestamp: "2026-11-25T00:00:00Z".parse().unwrap(),
             name: "chat".into(),
+            input_content: None,
+            output_content: None,
         }
     }
 

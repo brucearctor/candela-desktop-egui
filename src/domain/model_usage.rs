@@ -164,6 +164,8 @@ mod tests {
             status: SpanStatus::Ok,
             timestamp: "2026-11-25T10:00:00Z".parse::<Timestamp>().unwrap(),
             name: "chat".into(),
+            input_content: None,
+            output_content: None,
         }
     }
 

@@ -35,6 +35,8 @@ fn span(id: &str, model: &str, name: &str, at: &str, status: SpanStatus) -> Span
         status,
         timestamp: at.parse().unwrap(),
         name: name.to_owned(),
+        input_content: None,
+        output_content: None,
     }
 }
 

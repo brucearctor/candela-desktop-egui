@@ -179,6 +179,9 @@ pub fn parse_spans(body: &str) -> Result<ParsedSpans, String> {
             status: SpanStatus::parse(&raw.status),
             timestamp,
             name: raw.name,
+            // The local endpoint sends no prompt or completion text.
+            input_content: None,
+            output_content: None,
         });
     }
 

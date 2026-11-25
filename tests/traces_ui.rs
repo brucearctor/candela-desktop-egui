@@ -27,6 +27,8 @@ fn span(id: &str, model: &str, at: &str) -> SpanRecord {
         status: SpanStatus::Ok,
         timestamp: at.parse().unwrap(),
         name: "chat".to_owned(),
+        input_content: None,
+        output_content: None,
     }
 }
 

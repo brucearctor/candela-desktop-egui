@@ -165,6 +165,8 @@ mod tests {
             status: SpanStatus::Ok,
             timestamp: at.parse::<Timestamp>().unwrap(),
             name: name.to_owned(),
+            input_content: None,
+            output_content: None,
         }
     }
 

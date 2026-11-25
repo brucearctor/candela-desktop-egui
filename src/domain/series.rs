@@ -105,6 +105,8 @@ mod tests {
             status: SpanStatus::Ok,
             timestamp: at(timestamp),
             name: "chat".into(),
+            input_content: None,
+            output_content: None,
         }
     }
 

@@ -330,7 +330,13 @@ impl DashboardStore {
                 .token(Timestamp::now())
                 .map_err(|error| crate::services::rpc::RpcError::Transport(error.to_string()))?;
             let client = ConnectClient::with_base_url(base).with_bearer(token.access_token);
-            team::fetch(&client, "", &environment, range, Timestamp::now())
+            let dashboard = team::fetch(&client, "", &environment, range, Timestamp::now())?;
+
+            // Spans are a second RPC, and a failure there must not blank the
+            // budget the first one returned: a partial answer beats none.
+            let spans = team::fetch_spans(&client, "", Timestamp::now()).unwrap_or_default();
+
+            Ok::<_, crate::services::rpc::RpcError>((dashboard, spans))
         });
 
         cx.spawn(async move |this, cx| {
@@ -339,15 +345,12 @@ impl DashboardStore {
                 this.allowance_in_flight = false;
 
                 match outcome {
-                    Ok(dashboard) => {
+                    Ok((dashboard, spans)) => {
                         this.dashboard.succeed(
                             crate::domain::dashboard::TelemetrySnapshot {
                                 summary: dashboard.summary,
                                 models: dashboard.models,
-                                // The dashboard RPC returns aggregates, not
-                                // individual spans; the trace table needs the
-                                // span-level RPC, which is not wired yet.
-                                spans: Vec::new(),
+                                spans,
                                 allowance: dashboard.allowance.unwrap_or_default(),
                                 team_mode: true,
                             },

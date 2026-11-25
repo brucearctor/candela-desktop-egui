@@ -9,12 +9,111 @@ use jiff::Timestamp;
 
 use crate::domain::budget::{Allowance, Budget, Grant};
 use crate::domain::series;
-use crate::domain::usage::{ModelBreakdown, TimeRange, TimeSeriesPoint, UsageSummary};
+use crate::domain::usage::{
+    ModelBreakdown, SpanRecord, SpanStatus, TimeRange, TimeSeriesPoint, UsageSummary,
+};
 use crate::protos::candela::types::BudgetPeriod;
-use crate::protos::candela::v1::{GetDashboardDataRequest, GetDashboardDataResponse};
+use crate::protos::candela::v1::{
+    GetDashboardDataRequest, GetDashboardDataResponse, SearchSpansRequest, SearchSpansResponse,
+};
 use crate::services::rpc::{ConnectClient, RpcError};
 
 pub const SERVICE: &str = "candela.v1.DashboardService";
+pub const TRACE_SERVICE: &str = "candela.v1.TraceService";
+
+/// Fetches the team's own LLM spans.
+///
+/// A separate RPC because the dashboard response carries aggregates, not spans:
+/// totals cannot be turned back into rows without inventing them.
+pub fn fetch_spans(
+    client: &ConnectClient,
+    project_id: &str,
+    now: Timestamp,
+) -> Result<Vec<SpanRecord>, RpcError> {
+    let response: SearchSpansResponse = client.unary(
+        TRACE_SERVICE,
+        "SearchSpans",
+        &SearchSpansRequest {
+            project_id: project_id.to_owned(),
+            // LLM calls only: the Traces table is about model calls, and the
+            // server also stores agent, tool and retrieval spans.
+            kind: crate::protos::candela::types::SpanKind::Llm.into(),
+            ..Default::default()
+        },
+    )?;
+
+    Ok(spans_from(&response, now))
+}
+
+/// Maps wire spans into domain rows, newest first.
+pub fn spans_from(response: &SearchSpansResponse, now: Timestamp) -> Vec<SpanRecord> {
+    let mut spans: Vec<SpanRecord> = response
+        .spans
+        .iter()
+        .map(|raw| {
+            let gen_ai = raw.gen_ai.as_option();
+
+            SpanRecord {
+                span_id: raw.span_id.clone(),
+                trace_id: raw.trace_id.clone(),
+                model: gen_ai
+                    .map(|attributes| attributes.model.clone())
+                    .filter(|model| !model.is_empty())
+                    .unwrap_or_else(|| "unknown".to_owned()),
+                provider: gen_ai
+                    .map(|attributes| attributes.provider.clone())
+                    .filter(|provider| !provider.is_empty())
+                    .unwrap_or_else(|| "team".to_owned()),
+                input_tokens: count(gen_ai.map_or(0, |attributes| attributes.input_tokens)),
+                output_tokens: count(gen_ai.map_or(0, |attributes| attributes.output_tokens)),
+                total_tokens: count(gen_ai.map_or(0, |attributes| attributes.total_tokens)),
+                cost_usd: gen_ai.map_or(0.0, |attributes| attributes.cost_usd),
+                duration_ms: duration_ms(raw),
+                // The wire span carries no cache counters.
+                cache_read_tokens: 0,
+                cache_creation_tokens: 0,
+                status: match raw.status.as_known() {
+                    Some(crate::protos::candela::types::SpanStatus::Ok) => SpanStatus::Ok,
+                    Some(crate::protos::candela::types::SpanStatus::Error) => SpanStatus::Error,
+                    _ => SpanStatus::Unset,
+                },
+                timestamp: raw
+                    .start_time
+                    .as_option()
+                    .and_then(|time| Timestamp::new(time.seconds, time.nanos).ok())
+                    .unwrap_or(now),
+                name: raw.name.clone(),
+                // A team backend stores content; the local endpoint does not.
+                input_content: gen_ai
+                    .map(|attributes| attributes.input_content.clone())
+                    .filter(|content| !content.is_empty()),
+                output_content: gen_ai
+                    .map(|attributes| attributes.output_content.clone())
+                    .filter(|content| !content.is_empty()),
+            }
+        })
+        .collect();
+
+    spans.sort_by_key(|span| std::cmp::Reverse(span.timestamp));
+    spans
+}
+
+/// Milliseconds, preferring the span's own duration and falling back to the
+/// difference between its timestamps.
+fn duration_ms(raw: &crate::protos::candela::types::Span) -> f64 {
+    if let Some(duration) = raw.duration.as_option() {
+        return (duration.seconds as f64 * 1_000.0) + (duration.nanos as f64 / 1_000_000.0);
+    }
+
+    match (raw.start_time.as_option(), raw.end_time.as_option()) {
+        (Some(start), Some(end)) => {
+            let start = start.seconds as f64 + start.nanos as f64 / 1e9;
+            let end = end.seconds as f64 + end.nanos as f64 / 1e9;
+            ((end - start) * 1_000.0).max(0.0)
+        }
+        _ => 0.0,
+    }
+}
 
 /// What the team backend reports for a window.
 pub struct TeamDashboard {
@@ -269,6 +368,156 @@ mod tests {
             }],
             ..Default::default()
         }
+    }
+
+    fn wire_span(id: &str, seconds: i64) -> crate::protos::candela::types::Span {
+        use buffa_types::google::protobuf::{Duration as PbDuration, Timestamp as PbTimestamp};
+
+        crate::protos::candela::types::Span {
+            span_id: id.to_owned(),
+            trace_id: format!("trace-{id}"),
+            name: "messages.create".to_owned(),
+            status: crate::protos::candela::types::SpanStatus::Ok.into(),
+            start_time: MessageField::some(PbTimestamp {
+                seconds,
+                nanos: 0,
+                ..Default::default()
+            }),
+            duration: MessageField::some(PbDuration {
+                seconds: 1,
+                nanos: 500_000_000,
+                ..Default::default()
+            }),
+            gen_ai: MessageField::some(crate::protos::candela::types::GenAIAttributes {
+                model: "claude-opus-4".to_owned(),
+                provider: "anthropic".to_owned(),
+                input_tokens: 120,
+                output_tokens: 40,
+                total_tokens: 160,
+                cost_usd: 0.05,
+                input_content: "what is a candle".to_owned(),
+                output_content: "a wax stick with a wick".to_owned(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn spans_response() -> SearchSpansResponse {
+        SearchSpansResponse {
+            spans: vec![wire_span("a", 1_764_072_000), wire_span("b", 1_764_075_600)],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_wire_span_becomes_a_domain_row_with_content() {
+        let now = at("2026-11-25T12:00:00Z");
+        let spans = spans_from(&spans_response(), now);
+
+        assert_eq!(spans.len(), 2);
+        // Newest first, so the table does not sort on the way in.
+        assert_eq!(spans[0].span_id, "b");
+
+        let span = &spans[1];
+        assert_eq!(span.model, "claude-opus-4");
+        assert_eq!(span.provider, "anthropic");
+        assert_eq!(span.total_tokens, 160);
+        assert_eq!(span.cost_usd, 0.05);
+        assert_eq!(span.status, SpanStatus::Ok);
+        assert_eq!(span.duration_ms, 1_500.0);
+        assert_eq!(span.timestamp.as_second(), 1_764_072_000);
+        assert_eq!(span.input_content.as_deref(), Some("what is a candle"));
+        assert_eq!(
+            span.output_content.as_deref(),
+            Some("a wax stick with a wick")
+        );
+        assert_eq!(
+            span.cache_read_tokens, 0,
+            "the wire carries no cache counters"
+        );
+    }
+
+    #[test]
+    fn a_span_without_genai_keeps_a_placeholder_and_no_content() {
+        let response = SearchSpansResponse {
+            spans: vec![crate::protos::candela::types::Span {
+                span_id: "bare".to_owned(),
+                start_time: MessageField::none(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        let now = at("2026-11-25T12:00:00Z");
+        let span = &spans_from(&response, now)[0];
+        assert_eq!(span.model, "unknown");
+        assert_eq!(span.provider, "team");
+        assert_eq!(span.status, SpanStatus::Unset);
+        assert_eq!(
+            span.timestamp, now,
+            "a missing start time falls back to now"
+        );
+        assert_eq!(span.input_content, None);
+        assert_eq!(span.duration_ms, 0.0);
+    }
+
+    /// The span RPC over real HTTP and real protobuf, as the team backend sends it.
+    #[test]
+    fn fetch_spans_round_trips_over_http() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let body = spans_response().encode_to_vec();
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut head = Vec::new();
+                let mut byte = [0u8; 1];
+                while stream.read(&mut byte).unwrap_or(0) == 1 {
+                    head.push(byte[0]);
+                    if head.ends_with(b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                let head_text = String::from_utf8_lossy(&head).to_string();
+                let length = head_text
+                    .lines()
+                    .find_map(|line| {
+                        line.to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                            .and_then(|value| value.trim().parse::<usize>().ok())
+                    })
+                    .unwrap_or(0);
+                let mut request = vec![0u8; length];
+                if length > 0 {
+                    let _ = stream.read_exact(&mut request);
+                }
+                let _ = tx.send((head_text, request));
+
+                let mut reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/proto\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                )
+                .into_bytes();
+                reply.extend_from_slice(&body);
+                let _ = stream.write_all(&reply);
+            }
+        });
+
+        let client = ConnectClient::with_base_url(format!("http://127.0.0.1:{port}"))
+            .with_bearer("ya29.team");
+        let spans = fetch_spans(&client, "proj", at("2026-11-25T12:00:00Z")).unwrap();
+
+        assert_eq!(spans.len(), 2);
+        assert_eq!(spans[0].span_id, "b");
+
+        let (head, body) = rx.recv().unwrap();
+        assert!(
+            head.starts_with("POST /candela.v1.TraceService/SearchSpans"),
+            "{head}"
+        );
+        assert!(!body.is_empty(), "the request must ask for LLM spans");
     }
 
     fn usage_response() -> GetDashboardDataResponse {

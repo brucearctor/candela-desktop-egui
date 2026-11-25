@@ -1,6 +1,8 @@
 //! The span detail block, shared by the trace table and the search results.
 
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::format;
@@ -163,6 +165,52 @@ pub fn span_detail(span: &SpanRecord, cx: &App) -> AnyElement {
                         .text_color(latency_color(span.duration_ms, cx))
                         .child(format!("{:.0}ms", span.duration_ms)),
                 ),
+        )
+        .when(
+            span.input_content.is_some() || span.output_content.is_some(),
+            |this| {
+                this.child(
+                    h_flex()
+                        .w_full()
+                        .items_start()
+                        .gap_4()
+                        .when_some(span.input_content.clone(), |this, content| {
+                            this.child(content_block("Prompt", content, cx))
+                        })
+                        .when_some(span.output_content.clone(), |this, content| {
+                            this.child(content_block("Completion", content, cx))
+                        }),
+                )
+            },
+        )
+        .into_any_element()
+}
+
+/// Prompt or completion text. Bounded height with its own scroll, because a
+/// prompt can be thousands of tokens and would otherwise push the row's facts
+/// off the screen.
+fn content_block(title: &'static str, content: String, cx: &App) -> AnyElement {
+    v_flex()
+        .flex_1()
+        .min_w_0()
+        .gap_1()
+        .child(
+            div()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(cx.theme().muted_foreground)
+                .child(title),
+        )
+        .child(
+            div()
+                .max_h(px(120.))
+                .overflow_y_scrollbar()
+                .rounded_sm()
+                .bg(cx.theme().background)
+                .p_2()
+                .text_xs()
+                .font_family("monospace")
+                .child(content),
         )
         .into_any_element()
 }

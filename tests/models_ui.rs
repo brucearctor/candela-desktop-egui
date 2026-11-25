@@ -24,6 +24,8 @@ fn span(model: &str, cost: f64, input: u64, cache_read: u64) -> SpanRecord {
         status: SpanStatus::Ok,
         timestamp: "2026-11-25T10:00:00Z".parse().unwrap(),
         name: "chat".to_owned(),
+        input_content: None,
+        output_content: None,
     }
 }
 
