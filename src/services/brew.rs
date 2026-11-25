@@ -146,10 +146,23 @@ fn short_name(cask: &str) -> &str {
 }
 
 fn output_of(binary: &Path, args: &[&str]) -> Result<String, BrewError> {
-    let output = Command::new(binary)
-        .args(args)
-        .output()
-        .map_err(|error| BrewError::new(error.to_string()))?;
+    // `exec` refuses a file another process holds open for writing, with ETXTBSY.
+    // Two real cases: brew rewriting itself during an upgrade, and a test writing
+    // its fake brew while a sibling test forks. The condition clears as soon as
+    // that writer closes, so retry briefly rather than calling Homebrew broken.
+    let mut attempts = 0;
+    let output = loop {
+        match Command::new(binary).args(args).output() {
+            Ok(output) => break output,
+            Err(error)
+                if error.kind() == std::io::ErrorKind::ExecutableFileBusy && attempts < 50 =>
+            {
+                attempts += 1;
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(error) => return Err(BrewError::new(error.to_string())),
+        }
+    };
 
     if !output.status.success() {
         return Err(BrewError::new(format!(
@@ -170,7 +183,11 @@ mod tests {
 
     /// Installs a fake `brew` into a temp dir and returns paths that find it.
     fn fake_brew(name: &str, script: &str) -> (PathBuf, Paths) {
-        let dir = std::env::temp_dir().join("candela-brew-tests").join(name);
+        // Unique per run: a leftover executable from an earlier run makes
+        // `write` fail with ETXTBSY, which is a test artifact, not a brew bug.
+        let dir = std::env::temp_dir()
+            .join("candela-brew-tests")
+            .join(format!("{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("bin")).unwrap();
 

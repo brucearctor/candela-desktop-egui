@@ -48,7 +48,7 @@ pub fn desktop_entry(exec: &str, name: &str) -> String {
          Type=Application\n\
          Name={name}\n\
          Comment=LLM observability for your machine\n\
-         Exec=\"{exec}\"\n\
+         Exec=\"{exec} --tray-only\"\n\
          Terminal=false\n\
          Hidden=false\n\
          X-GNOME-Autostart-enabled=true\n\
@@ -80,7 +80,10 @@ mod tests {
         assert!(entry.starts_with("[Desktop Entry]"));
         assert!(entry.contains("Type=Application"));
         assert!(entry.contains("Name=Candela"));
-        assert!(entry.contains("Exec=\"/usr/bin/candela-desktop\""));
+        assert!(
+            entry.contains("Exec=\"/usr/bin/candela-desktop --tray-only\""),
+            "starting at login must not pop a window: {entry}"
+        );
         assert!(entry.contains("Terminal=false"));
         assert!(entry.contains("Hidden=false"));
         assert!(entry.contains(MARKER));
@@ -90,10 +93,10 @@ mod tests {
     #[test]
     fn a_path_with_spaces_is_quoted() {
         let entry = desktop_entry("/home/a b/candela-desktop", "Candela");
-        assert!(entry.contains("Exec=\"/home/a b/candela-desktop\""));
+        assert!(entry.contains("Exec=\"/home/a b/candela-desktop --tray-only\""));
         assert_eq!(
             exec_target(&entry).as_deref(),
-            Some("/home/a b/candela-desktop")
+            Some("/home/a b/candela-desktop --tray-only")
         );
     }
 

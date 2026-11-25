@@ -251,13 +251,30 @@ mod tests {
     }
 
     #[test]
+    fn the_login_entry_starts_without_a_window() {
+        let home = temp_home("tray-only");
+        let paths = paths_for(&home);
+
+        enable(&paths).unwrap();
+        let entry = std::fs::read_to_string(entry_path(&paths).unwrap()).unwrap();
+        assert!(
+            entry.contains("--tray-only"),
+            "starting at login must not pop a window: {entry}"
+        );
+    }
+
+    #[test]
     fn the_recorded_exec_is_the_binary_that_wrote_it() {
         let home = temp_home("exec");
         let paths = paths_for(&home);
 
         enable(&paths).unwrap();
         let expected = std::env::current_exe().unwrap().display().to_string();
-        assert_eq!(configured_exec(&paths), Some(expected));
+        assert_eq!(
+            configured_exec(&paths),
+            Some(format!("{expected} --tray-only")),
+            "the login entry must start hidden"
+        );
     }
 
     #[test]
