@@ -84,7 +84,21 @@ Each phase ends in a commit and a runnable binary.
 | 3 | Theme + shell + routing | done |
 | 4 | Local JSON client + fixture proxy | done |
 | 5 | Today page | done for solo mode; team budget/grants pending |
-| 6-15 | Dashboard through release | not started |
+| 6 | Dashboard page | done |
+| 7 | Traces page | done; detail has no prompt/completion because the endpoint has none |
+| 8 | Models + Catalog pages | done; both need a team backend for the catalog |
+| 9 | Settings page | done; team mode fields still edited in the file |
+| 10 | Diagnostics page | local checks done; team auth exchange pending |
+| 11 | Auth + onboarding | not started |
+| 12 | Process manager + local services | not started |
+| 13 | Tray, notifications, launch-at-login | not started |
+| 14 | Update check + brew channel | not started |
+| 15 | Delete the Flutter tree, retarget README/CI | not started |
+
+Also not ported: the Search page. The Flutter app embedded a webview pointing at
+the dashboard's own search UI; GPUI has no webview. The honest options are
+opening that URL in the system browser or building search natively over the
+traces endpoint, and neither is a drop-in.
 
 Each row above is a commit. `git log --oneline` on `main` is the trail.
 
