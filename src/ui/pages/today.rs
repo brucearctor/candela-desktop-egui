@@ -367,13 +367,18 @@ fn budget_detail(data: &TelemetrySnapshot, cx: &App) -> AnyElement {
             ))
         })
         .when(budget.is_none(), |this| {
+            // Team mode reaching here means the backend configured no budget for
+            // this user. Saying "solo mode" would be wrong, and saying nothing
+            // looks like a bug.
             this.child(
                 div()
                     .text_sm()
                     .text_color(cx.theme().muted_foreground)
-                    .child(
-                        "No budget in solo mode. Budgets and grants are served by a team backend.",
-                    ),
+                    .child(if data.team_mode {
+                        "No budget is configured for this account on the team backend."
+                    } else {
+                        "No budget in solo mode. Budgets and grants are served by a team backend."
+                    }),
             )
         })
         .when(!grants.is_empty(), |this| {
