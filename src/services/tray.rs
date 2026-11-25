@@ -28,6 +28,7 @@ pub enum TrayCommand {
     Show,
     StartAll,
     StopAll,
+    Update,
     Quit,
 }
 
@@ -37,19 +38,28 @@ impl From<TrayAction> for TrayCommand {
             TrayAction::Show => Self::Show,
             TrayAction::StartAll => Self::StartAll,
             TrayAction::StopAll => Self::StopAll,
+            TrayAction::Update => Self::Update,
             TrayAction::Quit => Self::Quit,
         }
     }
 }
 
-/// The runtime rows the menu shows. Shared because both platforms read it when
-/// the menu is built, which may be after the poll that filled it.
-pub type Rows = Arc<Mutex<Vec<ManagedProcess>>>;
+/// What the menu reports: the runtime rows, and the new version when the release
+/// check found one.
+#[derive(Clone, Debug, Default)]
+pub struct State {
+    pub rows: Vec<ManagedProcess>,
+    pub update: Option<String>,
+}
+
+/// Shared because both platforms read it when the menu is built, which may be
+/// after the poll that filled it.
+pub type Shared = Arc<Mutex<State>>;
 
 /// A running tray item. Dropping it removes the icon.
 pub struct RunningTray {
     pub commands: Receiver<TrayCommand>,
-    rows: Rows,
+    state: Shared,
     #[cfg(not(target_os = "macos"))]
     handle: ksni::blocking::Handle<linux::LinuxTray>,
     #[cfg(target_os = "macos")]
@@ -57,41 +67,38 @@ pub struct RunningTray {
 }
 
 impl RunningTray {
-    /// Replaces the runtime rows the menu reports.
+    /// Replaces everything the menu reports.
     ///
     /// Linux panels rebuild their menu from this snapshot when the user opens it,
     /// so storing is enough. macOS keeps an `NSMenu` alive, so the menu is rebuilt
     /// here, on the main thread, which is where the app calls this.
-    pub fn set_rows(&self, rows: Vec<ManagedProcess>) {
+    pub fn set_state(&self, state: State) {
         {
-            let mut current = self.rows.lock().unwrap_or_else(|error| error.into_inner());
-            *current = rows;
+            let mut current = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            *current = state;
         }
 
         // ksni caches the flattened menu and only re-reads it when asked, so
-        // storing the rows is not enough: without this the panel keeps the menu
+        // storing the state is not enough: without this the panel keeps the menu
         // it built at startup forever.
         #[cfg(not(target_os = "macos"))]
         self.handle.update(|_| ());
 
         #[cfg(target_os = "macos")]
-        self.icon.set_menu(Some(Box::new(macos::menu(&self.rows))));
+        self.icon.set_menu(Some(Box::new(macos::menu(&self.state))));
     }
 
     /// The labels a panel would show, for tests and for the bus probe.
     pub fn menu_labels(&self) -> Vec<String> {
-        let rows = self.rows.lock().unwrap_or_else(|error| error.into_inner());
-        let refs: Vec<&ManagedProcess> = rows.iter().collect();
-        tray::menu(&refs)
-            .into_iter()
-            .map(|entry| entry.label().to_owned())
-            .collect()
+        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        labels(&state)
     }
 }
 
-/// The labels of an entry list. Shared by the tests and the probes.
-pub fn labels(entries: &[TrayEntry]) -> Vec<String> {
-    entries
+/// The labels of the menu a state produces. Shared by the tests and the probes.
+pub fn labels(state: &State) -> Vec<String> {
+    let refs: Vec<&ManagedProcess> = state.rows.iter().collect();
+    tray::menu(&refs, state.update.as_deref())
         .iter()
         .map(|entry| entry.label().to_owned())
         .collect()
@@ -155,7 +162,7 @@ mod linux {
 
     pub struct LinuxTray {
         commands: Sender<TrayCommand>,
-        rows: Rows,
+        state: Shared,
     }
 
     impl LinuxTray {
@@ -197,10 +204,10 @@ mod linux {
 
         /// Read at pop-up time, so the menu reflects the poll that just ran.
         fn menu(&self) -> Vec<MenuItem<Self>> {
-            let rows = self.rows.lock().unwrap_or_else(|error| error.into_inner());
-            let refs: Vec<&ManagedProcess> = rows.iter().collect();
+            let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            let refs: Vec<&ManagedProcess> = state.rows.iter().collect();
 
-            tray::menu(&refs)
+            tray::menu(&refs, state.update.as_deref())
                 .into_iter()
                 .map(|entry| match entry {
                     TrayEntry::Status(label) => MenuItem::Standard(StandardItem {
@@ -219,18 +226,18 @@ mod linux {
         }
     }
 
-    pub fn start(rows: Rows) -> Result<RunningTray, String> {
+    pub fn start(state: Shared) -> Result<RunningTray, String> {
         let (tx, commands) = std::sync::mpsc::channel();
 
         let handle = ksni::blocking::TrayMethods::spawn(LinuxTray {
             commands: tx,
-            rows: rows.clone(),
+            state: state.clone(),
         })
         .map_err(|error| format!("no tray: {error}"))?;
 
         Ok(RunningTray {
             commands,
-            rows,
+            state,
             handle,
         })
     }
@@ -244,12 +251,12 @@ mod macos {
     use tray_icon::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
     /// Builds an `NSMenu` from the same entries Linux draws.
-    pub fn menu(rows: &Rows) -> Menu {
+    pub fn menu(state: &Shared) -> Menu {
         let menu = Menu::new();
-        let rows = rows.lock().unwrap_or_else(|error| error.into_inner());
-        let refs: Vec<&ManagedProcess> = rows.iter().collect();
+        let state = state.lock().unwrap_or_else(|error| error.into_inner());
+        let refs: Vec<&ManagedProcess> = state.rows.iter().collect();
 
-        for entry in tray::menu(&refs) {
+        for entry in tray::menu(&refs, state.update.as_deref()) {
             let item: Option<MenuItem> = match entry {
                 TrayEntry::Status(label) => Some(MenuItem::new(label, false, None)),
                 TrayEntry::Separator => None,
@@ -271,7 +278,7 @@ mod macos {
         menu
     }
 
-    pub fn start(rows: Rows) -> Result<RunningTray, String> {
+    pub fn start(state: Shared) -> Result<RunningTray, String> {
         let (tx, commands) = std::sync::mpsc::channel();
 
         // Handlers run on the main thread's run loop; the channel is the only
@@ -307,7 +314,7 @@ mod macos {
             .map_err(|error| format!("bad tray icon: {error}"))?;
 
         let icon_item = TrayIconBuilder::new()
-            .with_menu(Box::new(menu(&rows)))
+            .with_menu(Box::new(menu(&state)))
             .with_tooltip("Candela — LLM Proxy")
             .with_icon(icon)
             // Template: the system tints the alpha channel to match the menu bar.
@@ -319,7 +326,7 @@ mod macos {
 
         Ok(RunningTray {
             commands,
-            rows,
+            state,
             icon: icon_item,
         })
     }
@@ -331,14 +338,14 @@ mod macos {
 /// panel: the app keeps running without an icon rather than refusing to start.
 /// On macOS this must be called on the main thread; the app does it inside the
 /// GPUI loop for that reason.
-pub fn start(rows: Rows) -> Result<RunningTray, String> {
+pub fn start(state: Shared) -> Result<RunningTray, String> {
     #[cfg(not(target_os = "macos"))]
     {
-        linux::start(rows)
+        linux::start(state)
     }
     #[cfg(target_os = "macos")]
     {
-        macos::start(rows)
+        macos::start(state)
     }
 }
 
@@ -371,10 +378,9 @@ mod tests {
 
     #[test]
     fn a_row_still_renders_with_no_runtime_data() {
-        let refs: Vec<&ManagedProcess> = Vec::new();
         assert_eq!(
-            labels(&tray::menu(&refs)),
-            ["Show Window", "", "Quit Candela"]
+            labels(&State::default()),
+            ["", "", "", "Show Window", "", "Quit Candela"]
         );
     }
 
@@ -401,20 +407,20 @@ mod tests {
 
     #[test]
     fn the_rows_reach_the_menu_before_and_after_a_start() {
-        let rows: Rows = Arc::new(Mutex::new(rows_with(&[])));
-        let refs: Vec<&ManagedProcess> = Vec::new();
+        let empty = State::default();
         assert_eq!(
-            labels(&tray::menu(&refs)),
-            ["Show Window", "", "Quit Candela"]
+            labels(&empty),
+            ["", "", "", "Show Window", "", "Quit Candela"]
         );
 
-        let mut current = rows.lock().unwrap();
-        *current = rows_with(&[
-            (RuntimeKind::Ollama, ProcessState::Running),
-            (RuntimeKind::Proxy, ProcessState::Stopped),
-        ]);
-        let refs: Vec<&ManagedProcess> = current.iter().collect();
-        let labels = labels(&tray::menu(&refs));
+        let started = State {
+            rows: rows_with(&[
+                (RuntimeKind::Ollama, ProcessState::Running),
+                (RuntimeKind::Proxy, ProcessState::Stopped),
+            ]),
+            update: None,
+        };
+        let labels = labels(&started);
 
         assert!(
             labels
@@ -423,5 +429,19 @@ mod tests {
         );
         assert!(labels.iter().any(|label| label == "▶  Start All"));
         assert!(labels.iter().any(|label| label == "■  Stop All"));
+    }
+
+    #[test]
+    fn an_available_update_reaches_the_menu() {
+        let state = State {
+            rows: rows_with(&[(RuntimeKind::Proxy, ProcessState::Running)]),
+            update: Some("9.9.9".to_owned()),
+        };
+
+        assert!(
+            labels(&state)
+                .iter()
+                .any(|label| label == "↑  Update Available (9.9.9)")
+        );
     }
 }

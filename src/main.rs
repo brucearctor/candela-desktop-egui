@@ -5,10 +5,12 @@ use gpui_kit::*;
 
 use candela_desktop::services::instance::{self, Acquire};
 use candela_desktop::services::paths::Paths;
-use candela_desktop::services::tray::{self, Rows, TrayCommand};
+use candela_desktop::services::tray::{self, Shared, State, TrayCommand};
+use candela_desktop::services::update as update_service;
 use candela_desktop::ui::process_store::ProcessStore;
 use candela_desktop::ui::shell::Shell;
 use candela_desktop::ui::store::DashboardStore;
+use candela_desktop::ui::update_store::UpdateStore;
 
 /// How often the tray and the instance socket are checked.
 const POLL: Duration = Duration::from_millis(250);
@@ -41,6 +43,7 @@ fn activate_or_open(
     cx: &mut App,
     store: &Entity<DashboardStore>,
     processes: &Entity<ProcessStore>,
+    updates: &Entity<UpdateStore>,
 ) {
     if let Some(handle) = cx.windows().first().copied() {
         let _ = handle.update(cx, |_, window, cx| {
@@ -52,8 +55,9 @@ fn activate_or_open(
 
     let store = store.clone();
     let processes = processes.clone();
+    let updates = updates.clone();
     match gpui_kit::open_window(window_options(), cx, |window, cx| {
-        cx.new(|cx| Shell::with_shared(window, store, processes, cx))
+        cx.new(|cx| Shell::with_shared(window, store, processes, updates, cx))
     }) {
         Ok(_) => cx.activate(true),
         Err(error) => eprintln!("candela: could not reopen the window: {error}"),
@@ -84,15 +88,15 @@ fn main() {
         }
     };
 
-    // The runtime rows the tray menu reports. Filled once the store exists; an
-    // empty menu is a valid menu until then.
-    let rows: Rows = Arc::new(Mutex::new(Vec::new()));
+    // What the tray menu reports. Filled once the stores exist; an empty menu is a
+    // valid menu until then.
+    let state: Shared = Arc::new(Mutex::new(State::default()));
 
     // Started before the GPUI loop on purpose: from inside it, the item's D-Bus
     // connection opened but never owned its name, so no panel could see the icon.
     #[cfg(not(target_os = "macos"))]
     let tray = {
-        let started = tray::start(rows.clone()).ok();
+        let started = tray::start(state.clone()).ok();
         if started.is_none() {
             eprintln!("candela: no tray on this desktop");
         }
@@ -129,7 +133,7 @@ fn main() {
             // On macOS the status item has to be created on the main thread once
             // the app loop is up, which is here.
             #[cfg(target_os = "macos")]
-            let mut tray = match tray::start(rows.clone()) {
+            let mut tray = match tray::start(state.clone()) {
                 Ok(tray) => Some(tray),
                 Err(error) => {
                     eprintln!("candela: {error}");
@@ -150,31 +154,31 @@ fn main() {
                 processes.start_polling(cx);
             });
 
+            // The check runs once at startup, as Flutter's did, so the tray can
+            // offer an update without the Settings page being opened first.
+            let updates = cx.new(UpdateStore::new);
+            updates.update(cx, |updates, cx| updates.check(cx));
+
             // A tray-only start with no tray would leave nothing to click, so the
             // window opens instead of hiding the whole app.
             if tray_only && tray.is_some() {
                 eprintln!("candela: started without a window; the tray shows it");
             } else {
-                activate_or_open(cx, &store, &processes);
+                activate_or_open(cx, &store, &processes, &updates);
             }
 
             // App-scoped on purpose: this must outlive the window, because the
             // whole point is to reopen one after the user closed it.
             let polled_store = store.clone();
             let polled_processes = processes.clone();
+            let polled_updates = updates.clone();
             cx.spawn(async move |cx| {
                 // Fill the menu before the first tick so a tray-only start is not
                 // blank for ten seconds.
                 if let Some(tray) = tray.as_ref() {
-                    let rows: Vec<_> = cx.update(|cx| {
-                        polled_processes
-                            .read(cx)
-                            .rows()
-                            .into_iter()
-                            .cloned()
-                            .collect()
-                    });
-                    tray.set_rows(rows);
+                    let state =
+                        cx.update(|cx| tray_state(&polled_processes, &polled_updates, cx));
+                    tray.set_state(state);
                 }
 
                 let mut ticks: u32 = 0;
@@ -199,6 +203,44 @@ fn main() {
                                     polled_processes
                                         .update(cx, |processes, cx| processes.stop_all(cx));
                                 }
+                                TrayCommand::Update => {
+                                    // The Flutter tray only upgraded a Homebrew
+                                    // install; every other channel gets the words
+                                    // its own channel uses.
+                                    if update_service::install_channel().can_self_upgrade() {
+                                        polled_processes.update(cx, |processes, cx| {
+                                            processes.stop_all(cx)
+                                        });
+                                        cx.spawn(async move |cx| {
+                                            // Let the runtimes shut down before brew
+                                            // replaces the files they run from.
+                                            cx.background_executor()
+                                                .timer(Duration::from_millis(600))
+                                                .await;
+                                            let paths = Paths::from_env();
+                                            let outcome = cx
+                                                .background_executor()
+                                                .spawn(async move {
+                                                    update_service::upgrade_cask(&paths)
+                                                })
+                                                .await;
+                                            match outcome {
+                                                Ok(()) => eprintln!(
+                                                    "candela: upgraded; restart to run the new version"
+                                                ),
+                                                Err(error) => eprintln!(
+                                                    "candela: update failed: {error}"
+                                                ),
+                                            }
+                                        })
+                                        .detach();
+                                    } else {
+                                        eprintln!(
+                                            "candela: an update is available. {}",
+                                            update_service::install_channel().instructions()
+                                        );
+                                    }
+                                }
                                 TrayCommand::Quit => {
                                     // Stop the runtimes before leaving, as the
                                     // Flutter tray did: a proxy left running
@@ -221,22 +263,33 @@ fn main() {
                     if ticks.is_multiple_of(TRAY_REFRESH_TICKS)
                         && let Some(tray) = tray.as_ref()
                     {
-                        let rows: Vec<_> = cx.update(|cx| {
-                            polled_processes
-                                .read(cx)
-                                .rows()
-                                .into_iter()
-                                .cloned()
-                                .collect()
+                        let state = cx.update(|cx| {
+                            tray_state(&polled_processes, &polled_updates, cx)
                         });
-                        tray.set_rows(rows);
+                        tray.set_state(state);
                     }
 
                     if show {
-                        cx.update(|cx| activate_or_open(cx, &polled_store, &polled_processes));
+                        cx.update(|cx| {
+                            activate_or_open(
+                                cx,
+                                &polled_store,
+                                &polled_processes,
+                                &polled_updates,
+                            )
+                        });
                     }
                 }
             })
             .detach();
         });
+}
+
+/// The state the tray menu draws: runtime rows and, when one exists, the version
+/// the release check found.
+fn tray_state(processes: &Entity<ProcessStore>, updates: &Entity<UpdateStore>, cx: &App) -> State {
+    State {
+        rows: processes.read(cx).rows().into_iter().cloned().collect(),
+        update: updates.read(cx).available().map(str::to_owned),
+    }
 }

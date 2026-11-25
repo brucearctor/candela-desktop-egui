@@ -100,7 +100,7 @@ Each phase ends in a commit and a runnable binary.
 | 10 | Diagnostics page | local checks done; team auth exchange pending |
 | 11 | Auth + onboarding | done: the local proxy owns auth; 3-step wizard writes config |
 | 12 | Process manager + local services | done: detect, start, stop, logs, health polling |
-| 13 | Tray, notifications, launch-at-login | done: runtime menu with Start/Stop All, D-Bus notifications, autostart desktop file, macOS LaunchAgent, macOS status item (type-checked), close-to-tray, single instance |
+| 13 | Tray, notifications, launch-at-login | done: runtime menu with Start/Stop All, Update Available with stop-then-brew upgrade, D-Bus notifications, autostart desktop file, macOS LaunchAgent, macOS status item (type-checked), close-to-tray, single instance |
 | 14 | Update check + brew channel | done: semver compare, channel detect, brew cask upgrade |
 | 14b | IDE config writer (Continue, Zed, Open Design) | done |
 | 15 | Delete the Flutter tree, retarget README/CI | done: 121 tracked files, 0 Dart files |
@@ -121,8 +121,6 @@ Each row above is a commit. `git log --oneline` on `main` is the trail.
   one thing this machine cannot fake.
 - Nothing polls for window visibility yet, so a hidden window still ticks. The
   domain state machine already models it (`Dashboard::set_visible`).
-- The tray has no "Update Available" entry. The check lives in the Settings page,
-  so surfacing it in the tray needs the update state lifted to application scope.
 
 ## Platform default
 

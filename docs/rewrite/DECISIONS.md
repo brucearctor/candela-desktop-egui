@@ -325,3 +325,37 @@ Runtime behaviour of the status item still needs a Mac.
 Still missing from the Flutter menu: the "Update Available" entry. Update checking
 lives in the Settings page today, so showing it in the tray needs the check lifted
 to application scope the same way the process rows were.
+
+## D24 — The update check lives at application scope, and the tray acts on it
+
+The Flutter tray offered `↑  Update Available (version)` and, on click, stopped every
+runtime and ran `brew upgrade --cask` — but only for a Homebrew install. The Rust
+check lived inside `SettingsPage`, so the tray could not know about it and the menu
+entry could not exist.
+
+`UpdateStore` now owns the check at application scope: the Settings page observes it,
+the tray reads `available()` from it, and both therefore report the same verdict. The
+check still runs once at startup, which is what the Dart `UpdateService` did — it had
+no timer either.
+
+The tray click mirrors `_performUpdate`: self-upgrade only when
+`install_channel().can_self_upgrade()`, otherwise print the instructions for the
+channel that is actually installed. Stop All runs first, followed by the same 600 ms
+grace period Quit uses, so brew is not replacing files a proxy is still running from.
+
+`CANDELA_UPDATE_FEED` overrides the release URL. Without a seam like this the update
+path could only be tested by publishing a release; with it, a local file server
+drives the whole path. That is how the live check below was done.
+
+Measured over the session bus, app hard-linked under `/tmp/homebrew/bin` so the
+channel is genuinely Homebrew:
+
+  startup with feed v99.0.0 -> ↑ Update Available (99.0.0) in the panel's menu
+  Start All                  -> ● Running :11434 / ● Running :9191
+  click Update               -> listeners 0, brew log: upgrade --cask
+                               candelahq/tap/candela-desktop, app logged
+                               "upgraded; restart to run the new version"
+
+One deliberate copy: without an update the Dart menu produced two adjacent
+separators, and this menu does too. Tidying that would be a deviation from the copy,
+not a bug fix.

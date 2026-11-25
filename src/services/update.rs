@@ -7,8 +7,9 @@
 
 use jiff::Timestamp;
 
-use crate::domain::update::UpdateStatus;
+use crate::domain::update::{InstallChannel, UpdateStatus};
 use crate::domain::version;
+use crate::services::brew;
 
 /// The public releases feed for this app.
 pub const RELEASE_FEED: &str =
@@ -102,6 +103,20 @@ pub fn tag_from_json(body: &str) -> Option<String> {
 /// The running version, as compiled in.
 pub fn current_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
+}
+
+/// Upgrades the cask this app ships as. Blocking: run it off the UI thread.
+pub fn upgrade_cask(paths: &crate::services::paths::Paths) -> Result<(), String> {
+    brew::upgrade_cask(paths, crate::domain::update::CASK).map_err(|error| error.to_string())
+}
+
+/// How this copy was installed, from the running executable and the cask receipt.
+///
+/// The receipt matters because a cask copies the app out of the Caskroom, leaving
+/// the path indistinguishable from a direct download.
+pub fn install_channel() -> InstallChannel {
+    let executable = std::env::current_exe().unwrap_or_default();
+    crate::domain::update::detect_channel(&executable, brew::has_cask_receipt("candela-desktop"))
 }
 
 /// When this check ran, for a "checked 2m ago" line.

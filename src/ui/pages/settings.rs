@@ -23,6 +23,7 @@ use crate::services::config_edit;
 use crate::services::ide;
 use crate::services::update;
 use crate::ui::store::DashboardStore;
+use crate::ui::update_store::UpdateStore;
 use crate::ui::widgets;
 
 /// Where an IDE write goes.
@@ -54,16 +55,20 @@ pub struct SettingsPage {
     ide_scanning: bool,
     /// Last outcome of the start-at-login toggle.
     login_status: Option<(bool, String)>,
-    /// Last release check, if one has run.
-    update_check: Option<update::Check>,
-    update_running: bool,
+    /// The release check, shared with the tray so both see the same verdict.
+    updates: Entity<UpdateStore>,
     /// Outcome of an attempted brew upgrade.
     upgrade_status: Option<(bool, String)>,
     focus: FocusHandle,
 }
 
 impl SettingsPage {
-    pub fn new(store: Entity<DashboardStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        store: Entity<DashboardStore>,
+        updates: Entity<UpdateStore>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let port = store.read(cx).port().to_string();
         let port_input = cx.new(|cx| {
             let mut state = InputState::new(window, cx).placeholder("8181");
@@ -84,6 +89,10 @@ impl SettingsPage {
         )
         .detach();
 
+        // The store changes from its own background task, so this page repaints
+        // when a check lands rather than only when the next click asks.
+        cx.observe(&updates, |_, _, cx| cx.notify()).detach();
+
         Self {
             store,
             port_input,
@@ -92,8 +101,7 @@ impl SettingsPage {
             ide_projects: Vec::new(),
             ide_scanning: false,
             login_status: None,
-            update_check: None,
-            update_running: false,
+            updates,
             upgrade_status: None,
             focus: cx.focus_handle(),
         }
@@ -101,33 +109,7 @@ impl SettingsPage {
 
     /// Asks the release feed whether a newer version exists, off the UI thread.
     pub fn check_for_updates(&mut self, cx: &mut Context<Self>) {
-        if self.update_running {
-            return;
-        }
-        self.update_running = true;
-        self.update_check = Some(update::Check {
-            status: UpdateStatus::Checking,
-            latest: None,
-            error: None,
-        });
-        cx.notify();
-
-        let current = update::current_version().to_owned();
-
-        cx.spawn(async move |this, cx| {
-            let check = cx
-                .background_executor()
-                .spawn(async move { update::check(update::RELEASE_FEED, &current) })
-                .await;
-
-            this.update(cx, |this, cx| {
-                this.update_running = false;
-                this.update_check = Some(check);
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+        self.updates.update(cx, |updates, cx| updates.check(cx));
     }
 
     /// Upgrades through Homebrew, when this is a Homebrew install with brew
@@ -170,11 +152,7 @@ impl SettingsPage {
 
     /// Which channel this copy came from.
     pub fn channel(&self) -> InstallChannel {
-        let executable = std::env::current_exe().unwrap_or_default();
-        crate::domain::update::detect_channel(
-            &executable,
-            brew::has_cask_receipt("candela-desktop"),
-        )
+        update::install_channel()
     }
 
     /// The current autostart state, for the toggle and for tests.
@@ -448,11 +426,10 @@ impl SettingsPage {
     /// Version and update affordance.
     fn update_section(&self, cx: &mut Context<Self>) -> AnyElement {
         let channel = self.channel();
-        let status = self
-            .update_check
-            .as_ref()
-            .map(|check| check.status)
-            .unwrap_or(UpdateStatus::Idle);
+        let updates = self.updates.read(cx);
+        let status = updates.status();
+        let check = updates.result().cloned();
+        let checking = updates.checking();
 
         let mut body = v_flex()
             .gap_2()
@@ -470,7 +447,7 @@ impl SettingsPage {
                                 UpdateStatus::Error => cx.theme().danger,
                                 _ => cx.theme().muted_foreground,
                             })
-                            .child(match (&self.update_check, status) {
+                            .child(match (&check, status) {
                                 (Some(check), UpdateStatus::Available) => format!(
                                     "{} available",
                                     check.latest.clone().unwrap_or_default()
@@ -484,11 +461,7 @@ impl SettingsPage {
                     )
                     .child(
                         Button::new("update-check")
-                            .label(if self.update_running {
-                                "Checking…"
-                            } else {
-                                "Check now"
-                            })
+                            .label(if checking { "Checking…" } else { "Check now" })
                             .small()
                             .outline()
                             .on_click(cx.listener(|this, _, _, cx| this.check_for_updates(cx))),

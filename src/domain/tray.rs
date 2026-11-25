@@ -16,6 +16,7 @@ pub enum TrayAction {
     Show,
     StartAll,
     StopAll,
+    Update,
     Quit,
 }
 
@@ -26,6 +27,7 @@ impl TrayAction {
             Self::Show => "show",
             Self::StartAll => "start_all",
             Self::StopAll => "stop_all",
+            Self::Update => "update",
             Self::Quit => "quit",
         }
     }
@@ -35,6 +37,7 @@ impl TrayAction {
             "show" => Some(Self::Show),
             "start_all" => Some(Self::StartAll),
             "stop_all" => Some(Self::StopAll),
+            "update" => Some(Self::Update),
             "quit" => Some(Self::Quit),
             _ => None,
         }
@@ -88,18 +91,22 @@ pub fn status_line(process: &ManagedProcess) -> String {
 
 /// The whole menu, top to bottom.
 ///
+/// The separators are where the Flutter tray put them, which is why some are
+/// unconditional: the process list is never empty in practice, because the proxy
+/// always has a row. Without an update the two separators around the update slot
+/// collapse into a double divider, exactly as the Dart tray drew it.
+///
 /// Start All appears when something is stopped and Stop All when something is
 /// running, which is the Flutter rule; both can appear at once when the runtimes
-/// disagree, and then the reader picks.
-pub fn menu(rows: &[&ManagedProcess]) -> Vec<TrayEntry> {
+/// disagree, and then the reader picks. `update` is the advertised version when
+/// one is newer than this build.
+pub fn menu(rows: &[&ManagedProcess], update: Option<&str>) -> Vec<TrayEntry> {
     let mut entries: Vec<TrayEntry> = rows
         .iter()
         .map(|process| TrayEntry::Status(status_line(process)))
         .collect();
 
-    if !entries.is_empty() {
-        entries.push(TrayEntry::Separator);
-    }
+    entries.push(TrayEntry::Separator);
 
     let has_stopped = rows.iter().any(|p| p.state == ProcessState::Stopped);
     let has_running = rows.iter().any(|p| p.state == ProcessState::Running);
@@ -117,10 +124,16 @@ pub fn menu(rows: &[&ManagedProcess]) -> Vec<TrayEntry> {
         });
     }
 
-    if has_stopped || has_running {
-        entries.push(TrayEntry::Separator);
+    entries.push(TrayEntry::Separator);
+
+    if let Some(version) = update {
+        entries.push(TrayEntry::Action {
+            action: TrayAction::Update,
+            label: format!("↑  Update Available ({version})"),
+        });
     }
 
+    entries.push(TrayEntry::Separator);
     entries.push(TrayEntry::Action {
         action: TrayAction::Show,
         label: "Show Window".to_owned(),
@@ -182,7 +195,7 @@ mod tests {
             process(RuntimeKind::Proxy, ProcessState::Running),
         ];
         let refs: Vec<&ManagedProcess> = rows.iter().collect();
-        let entries = menu(&refs);
+        let entries = menu(&refs, None);
 
         assert!(matches!(entries.first(), Some(TrayEntry::Status(_))));
         assert_eq!(entries.last().unwrap().label(), "Quit Candela");
@@ -195,6 +208,7 @@ mod tests {
                 "🕯️  Candela Proxy   ● Running :8181",
                 "",
                 "■  Stop All",
+                "",
                 "",
                 "Show Window",
                 "",
@@ -214,7 +228,7 @@ mod tests {
 
         let has = |rows: &[ManagedProcess], action: TrayAction| {
             let refs: Vec<&ManagedProcess> = rows.iter().collect();
-            menu(&refs)
+            menu(&refs, None)
                 .iter()
                 .any(|entry| matches!(entry, TrayEntry::Action { action: a, .. } if *a == action))
         };
@@ -229,10 +243,10 @@ mod tests {
 
     #[test]
     fn a_menu_with_no_rows_is_still_usable() {
-        let entries = menu(&[]);
+        let entries = menu(&[], None);
         assert_eq!(
             entries.iter().map(TrayEntry::label).collect::<Vec<&str>>(),
-            ["Show Window", "", "Quit Candela"]
+            ["", "", "", "Show Window", "", "Quit Candela"]
         );
     }
 
@@ -242,6 +256,7 @@ mod tests {
             TrayAction::Show,
             TrayAction::StartAll,
             TrayAction::StopAll,
+            TrayAction::Update,
             TrayAction::Quit,
         ] {
             assert_eq!(TrayAction::from_id(action.id()), Some(action));

@@ -20,6 +20,8 @@ deleted; the old implementation remains in git history at `e93a8b4`.
 - Closing the window leaves the app in the tray instead of quitting
 - Tray menu that lists each runtime with its state and port, with Start All,
   Stop All, Show Window and Quit; Quit stops the runtimes first
+- Tray offers an available update and, on a Homebrew install, stops the runtimes
+  and runs `brew upgrade --cask`
 - Tray icon on Linux (StatusNotifierItem) and macOS (a status item)
 - 80% and 100% budget notifications (D-Bus on Linux, native on macOS)
 - Start at login, hidden, through the freedesktop autostart directory on Linux and a

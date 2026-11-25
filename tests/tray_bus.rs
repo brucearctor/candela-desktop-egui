@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use candela_desktop::domain::process::{ManagedProcess, ProcessState, RuntimeKind};
-use candela_desktop::services::tray;
+use candela_desktop::services::tray::{self, State};
 
 fn busctl(args: &[&str]) -> Option<String> {
     let output = Command::new("busctl").args(args).output().ok()?;
@@ -33,9 +33,12 @@ fn the_watcher_registers_the_item_and_its_menu_is_reachable() {
     let mut proxy = ManagedProcess::new(RuntimeKind::Proxy, 8181);
     proxy.state = ProcessState::Stopped;
 
-    let rows: tray::Rows = Arc::new(Mutex::new(vec![ollama, proxy]));
+    let state: tray::Shared = Arc::new(Mutex::new(State {
+        rows: vec![ollama, proxy],
+        update: Some("9.9.9".to_owned()),
+    }));
 
-    let running = match tray::start(rows) {
+    let running = match tray::start(state) {
         Ok(running) => running,
         // No watcher on this desktop: nothing to assert, and the app is designed
         // to keep running without an icon.
@@ -51,11 +54,13 @@ fn the_watcher_registers_the_item_and_its_menu_is_reachable() {
             "▶  Start All",
             "■  Stop All",
             "",
+            "↑  Update Available (9.9.9)",
+            "",
             "Show Window",
             "",
             "Quit Candela",
         ],
-        "the menu must report the runtimes and both bulk actions"
+        "the menu must report the runtimes, both bulk actions and the update"
     );
 
     // Registration is one bus round-trip; give it a moment.

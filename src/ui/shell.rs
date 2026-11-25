@@ -18,6 +18,7 @@ use crate::ui::pages::{
 use crate::ui::process_store::ProcessStore;
 use crate::ui::store::DashboardStore;
 use crate::ui::theme;
+use crate::ui::update_store::UpdateStore;
 
 gpui_kit::actions!(
     candela,
@@ -189,7 +190,8 @@ impl Shell {
             store.detect(cx);
             store.start_polling(cx);
         });
-        Self::with_shared(window, store, processes, cx)
+        let updates = cx.new(UpdateStore::new);
+        Self::with_shared(window, store, processes, updates, cx)
     }
 
     /// A shell around a store and process rows that outlive it.
@@ -200,6 +202,7 @@ impl Shell {
         window: &mut Window,
         store: Entity<DashboardStore>,
         processes: Entity<ProcessStore>,
+        updates: Entity<UpdateStore>,
         cx: &mut Context<Self>,
     ) -> Self {
         theme::apply(ThemeMode::Dark, cx);
@@ -221,7 +224,8 @@ impl Shell {
             cx.new(|cx| models::ModelsPage::new(models_store, models_dashboard, window, cx));
 
         let settings_store = store.clone();
-        let settings_page = cx.new(|cx| settings::SettingsPage::new(settings_store, window, cx));
+        let settings_page =
+            cx.new(|cx| settings::SettingsPage::new(settings_store, updates, window, cx));
 
         let diagnostics_page = cx.new(diagnostics::DiagnosticsPage::new);
 

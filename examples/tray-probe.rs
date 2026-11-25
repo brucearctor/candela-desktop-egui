@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use candela_desktop::domain::process::{ManagedProcess, ProcessState, RuntimeKind};
+use candela_desktop::services::tray::State;
 
 fn busctl(args: &[&str]) -> String {
     Command::new("busctl")
@@ -30,9 +31,12 @@ fn main() {
     let mut proxy = ManagedProcess::new(RuntimeKind::Proxy, 8181);
     proxy.state = ProcessState::Stopped;
 
-    let rows = Arc::new(Mutex::new(vec![ollama, proxy]));
+    let state = Arc::new(Mutex::new(State {
+        rows: vec![ollama, proxy],
+        update: Some("9.9.9".to_owned()),
+    }));
 
-    let running = match candela_desktop::services::tray::start(rows) {
+    let running = match candela_desktop::services::tray::start(state) {
         Ok(running) => running,
         Err(error) => {
             eprintln!("{error}");
