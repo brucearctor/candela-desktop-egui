@@ -18,7 +18,9 @@ deleted; the old implementation remains in git history at `e93a8b4`.
 - Local runtime management: start, stop, logs, health polling
 - One instance per machine; a second launch raises the running app
 - Closing the window leaves the app in the tray instead of quitting
-- Tray icon (StatusNotifierItem) with Show and Quit
+- Tray menu that lists each runtime with its state and port, with Start All,
+  Stop All, Show Window and Quit; Quit stops the runtimes first
+- Tray icon on Linux (StatusNotifierItem) and macOS (a status item)
 - 80% and 100% budget notifications (D-Bus on Linux, native on macOS)
 - Start at login, hidden, through the freedesktop autostart directory on Linux and a
   LaunchAgent on macOS
@@ -30,9 +32,9 @@ deleted; the old implementation remains in git history at `e93a8b4`.
 - macOS packaging: the signed `.dmg` and Homebrew cask the Flutter pipeline
   produced need Rust equivalents (bundling, signing, notarisation) before the cask
   can point at a release again.
-- The macOS tray icon. The tray is StatusNotifierItem over D-Bus, which only Linux
-  panels read; without one the app quits when its window closes, as it should.
-  Implementing and verifying the macOS item needs a Mac.
+- Running the macOS tray on a Mac. The status item is implemented and type-checked
+  for the macOS target against `tray-icon`, but has only been observed running on
+  Linux, where the D-Bus backend is a different implementation.
 
 
 ---

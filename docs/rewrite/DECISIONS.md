@@ -287,3 +287,41 @@ that does not exist yet.
 It also happens to be testable here: the rendering and the read-back are plain
 files, and `Paths` takes the platform as an argument, so the macOS path is asserted
 from Linux. Only the `launchctl` hand-off remains unobserved, because it needs a Mac.
+
+## D23 — One tray menu, rendered by two backends
+
+The Flutter tray was not just Show and Quit: it listed every runtime with its glyph,
+name, state and port, offered Start All and Stop All depending on what was running,
+and stopped its runtimes before quitting. The Rust tray had only Show and Quit, so
+the menu itself was carried over as data in `domain/tray.rs` and drawn by both
+platform backends. The strings are copied from the Dart, down to the two spaces
+after a glyph and the `:` before a port.
+
+That forced one architectural correction. The menu has to report and control
+runtimes while there is no window, so `DashboardStore` and `ProcessStore` moved to
+application scope and `Shell::with_shared` borrows them. The reopened window shows
+the poll that kept running instead of starting cold, and the tray's Start All can
+spawn a runtime with nothing on screen.
+
+Quit now stops every runtime first, with a 600 ms grace period before the loop
+exits, which is what the Flutter tray did. A proxy left running would outlive the
+only window that shows it. Stop All keeps the existing safety rule: a runtime this
+app did not spawn is reported stopped, never killed.
+
+The macOS backend is `tray-icon` (the Rust equivalent of Flutter's `tray_manager`):
+an `NSStatusItem` with an `NSMenu`, created on the main thread inside the GPUI loop,
+left click showing the window and right click opening the menu, as in the Dart. The
+icon is drawn in code as a candle because the Flutter tree's icon assets left with
+the Flutter tree; it is rendered as a template image so the menu bar tints it.
+
+Verification is split honestly. The Linux backend is exercised live over the
+session bus: the menu a panel reads, Start All and Stop All with no window, Show
+Window, and Quit stopping the spawned processes. The macOS module is type-checked
+against the real `tray-icon` crate by compiling it for `aarch64-apple-darwin` in a
+scratch crate (`cargo check --target aarch64-apple-darwin`), because the app itself
+cannot be checked for that target while `ring`'s C build needs an Apple toolchain.
+Runtime behaviour of the status item still needs a Mac.
+
+Still missing from the Flutter menu: the "Update Available" entry. Update checking
+lives in the Settings page today, so showing it in the tray needs the check lifted
+to application scope the same way the process rows were.

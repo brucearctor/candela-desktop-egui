@@ -166,11 +166,40 @@ impl Shell {
         Self::with_store(window, store, cx)
     }
 
+    /// The process rows for a store's config, without starting anything.
+    ///
+    /// Public so the app can own the store at application scope: the tray must
+    /// still report and control runtimes after its window is closed, and state
+    /// that lives in the window dies with it.
+    pub fn process_store(store: &Entity<DashboardStore>, cx: &mut App) -> Entity<ProcessStore> {
+        let config = store.read(cx).config().config.clone();
+        let providers: Vec<String> = config.providers.iter().map(|p| p.name.clone()).collect();
+        cx.new(|_| ProcessStore::new(providers, config.port, config.lm_studio_port))
+    }
+
     /// A shell around an existing store. Tests use this so a window can be
     /// rendered without a proxy, a poll timer, or a real config on disk.
     pub fn with_store(
         window: &mut Window,
         store: Entity<DashboardStore>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let processes = Self::process_store(&store, cx);
+        processes.update(cx, |store, cx| {
+            store.detect(cx);
+            store.start_polling(cx);
+        });
+        Self::with_shared(window, store, processes, cx)
+    }
+
+    /// A shell around a store and process rows that outlive it.
+    ///
+    /// The caller is responsible for detecting and polling: the app does that
+    /// once, at application scope, so closing the window does not stop it.
+    pub fn with_shared(
+        window: &mut Window,
+        store: Entity<DashboardStore>,
+        processes: Entity<ProcessStore>,
         cx: &mut Context<Self>,
     ) -> Self {
         theme::apply(ThemeMode::Dark, cx);
@@ -211,15 +240,6 @@ impl Shell {
                 window,
                 cx,
             )
-        });
-
-        let config = store.read(cx).config().config.clone();
-        let providers: Vec<String> = config.providers.iter().map(|p| p.name.clone()).collect();
-        let processes =
-            cx.new(|_| ProcessStore::new(providers, config.port, config.lm_studio_port));
-        processes.update(cx, |store, cx| {
-            store.detect(cx);
-            store.start_polling(cx);
         });
 
         Self {

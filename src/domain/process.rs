@@ -239,6 +239,36 @@ pub fn for_config(
     out
 }
 
+/// The runtimes Start All should start: every stopped one.
+///
+/// Mirrors the Flutter tray. A stopped row is by definition installed, because
+/// detection turns an absent binary into `NotInstalled`, so there is no separate
+/// install probe here.
+pub fn start_all_targets(rows: &[&ManagedProcess]) -> Vec<RuntimeKind> {
+    rows.iter()
+        .filter(|process| process.state == ProcessState::Stopped)
+        .map(|process| process.kind)
+        .collect()
+}
+
+/// The runtimes Stop All should stop: running, starting, or errored.
+///
+/// Errored rows are included because the process may well be alive with a failed
+/// health probe, and the Flutter tray stopped them for the same reason. Whether
+/// this app may actually kill one is a separate rule: it only stops processes it
+/// spawned.
+pub fn stop_all_targets(rows: &[&ManagedProcess]) -> Vec<RuntimeKind> {
+    rows.iter()
+        .filter(|process| {
+            matches!(
+                process.state,
+                ProcessState::Running | ProcessState::Starting | ProcessState::Error
+            )
+        })
+        .map(|process| process.kind)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -364,6 +394,34 @@ mod tests {
             .find(|row| row.kind == RuntimeKind::LmStudio)
             .unwrap();
         assert_eq!(lmstudio.port, 4321);
+    }
+
+    #[test]
+    fn start_all_takes_only_stopped_rows() {
+        let mut rows = for_config(&["ollama".to_owned()], 8181, 1234);
+        rows[0].state = ProcessState::Stopped;
+        rows[1].state = ProcessState::Running;
+        let refs: Vec<&ManagedProcess> = rows.iter().collect();
+
+        assert_eq!(start_all_targets(&refs), [RuntimeKind::Ollama]);
+    }
+
+    #[test]
+    fn stop_all_takes_running_starting_and_errored_rows() {
+        let mut rows = for_config(&["ollama".to_owned()], 8181, 1234);
+        rows[0].state = ProcessState::Error;
+        rows[1].state = ProcessState::Running;
+        let refs: Vec<&ManagedProcess> = rows.iter().collect();
+
+        assert_eq!(
+            stop_all_targets(&refs),
+            [RuntimeKind::Ollama, RuntimeKind::Proxy]
+        );
+
+        rows[0].state = ProcessState::Stopped;
+        rows[1].state = ProcessState::Detecting;
+        let refs: Vec<&ManagedProcess> = rows.iter().collect();
+        assert!(stop_all_targets(&refs).is_empty());
     }
 
     #[test]

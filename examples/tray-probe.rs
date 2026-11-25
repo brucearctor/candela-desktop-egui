@@ -7,7 +7,10 @@
 //! cargo run --example tray-probe
 
 use std::process::Command;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+use candela_desktop::domain::process::{ManagedProcess, ProcessState, RuntimeKind};
 
 fn busctl(args: &[&str]) -> String {
     Command::new("busctl")
@@ -22,7 +25,14 @@ fn busctl(args: &[&str]) -> String {
 }
 
 fn main() {
-    let running = match candela_desktop::services::tray::start() {
+    let mut ollama = ManagedProcess::new(RuntimeKind::Ollama, 11434);
+    ollama.state = ProcessState::Running;
+    let mut proxy = ManagedProcess::new(RuntimeKind::Proxy, 8181);
+    proxy.state = ProcessState::Stopped;
+
+    let rows = Arc::new(Mutex::new(vec![ollama, proxy]));
+
+    let running = match candela_desktop::services::tray::start(rows) {
         Ok(running) => running,
         Err(error) => {
             eprintln!("{error}");

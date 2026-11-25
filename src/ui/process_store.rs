@@ -319,6 +319,26 @@ impl ProcessStore {
         .detach();
     }
 
+    /// Starts every stopped runtime, the way the tray's Start All does.
+    ///
+    /// Selection is pure (`start_all_targets`), so the rule is tested without
+    /// spawning anything; this only dispatches.
+    pub fn start_all(&mut self, cx: &mut Context<Self>) {
+        for kind in crate::domain::process::start_all_targets(&self.rows()) {
+            self.start(kind, cx);
+        }
+    }
+
+    /// Stops every running, starting, or errored runtime this app may stop.
+    ///
+    /// A runtime someone else started is left running: `stop` reports it stopped
+    /// without killing it, since the app did not create it.
+    pub fn stop_all(&mut self, cx: &mut Context<Self>) {
+        for kind in crate::domain::process::stop_all_targets(&self.rows()) {
+            self.stop(kind, cx);
+        }
+    }
+
     pub fn restart(&mut self, kind: RuntimeKind, cx: &mut Context<Self>) {
         self.stop(kind, cx);
         // The stop completes off-thread; the caller can press Start, which the

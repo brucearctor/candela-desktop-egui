@@ -100,7 +100,7 @@ Each phase ends in a commit and a runnable binary.
 | 10 | Diagnostics page | local checks done; team auth exchange pending |
 | 11 | Auth + onboarding | done: the local proxy owns auth; 3-step wizard writes config |
 | 12 | Process manager + local services | done: detect, start, stop, logs, health polling |
-| 13 | Tray, notifications, launch-at-login | done: tray over the bus, D-Bus notifications, autostart desktop file, macOS LaunchAgent, close-to-tray, single instance |
+| 13 | Tray, notifications, launch-at-login | done: runtime menu with Start/Stop All, D-Bus notifications, autostart desktop file, macOS LaunchAgent, macOS status item (type-checked), close-to-tray, single instance |
 | 14 | Update check + brew channel | done: semver compare, channel detect, brew cask upgrade |
 | 14b | IDE config writer (Continue, Zed, Open Design) | done |
 | 15 | Delete the Flutter tree, retarget README/CI | done: 121 tracked files, 0 Dart files |
@@ -121,6 +121,8 @@ Each row above is a commit. `git log --oneline` on `main` is the trail.
   one thing this machine cannot fake.
 - Nothing polls for window visibility yet, so a hidden window still ticks. The
   domain state machine already models it (`Dashboard::set_visible`).
+- The tray has no "Update Available" entry. The check lives in the Settings page,
+  so surfacing it in the tray needs the update state lifted to application scope.
 
 ## Platform default
 
@@ -134,11 +136,12 @@ cask.
   `Platform` to `Paths`; only the `launchctl` hand-off needs a Mac to observe.
 - Notifications go through `notify-rust`, which already selects D-Bus on Linux and
   the native notification centre on macOS.
-- The tray is the one service still Linux-only. It is StatusNotifierItem over
-  D-Bus, which no macOS panel reads. Without a tray the app keeps GPUI's default
-  quit-on-last-window-closed so it can never end up invisible and unreachable;
-  implementing and verifying the macOS status item needs a Mac, and is tracked
-  with the signed `.dmg` in the packaging work.
+- The tray has two backends: StatusNotifierItem over D-Bus on Linux, and an
+  `NSStatusItem` through `tray-icon` on macOS. Both render the same menu entries.
+  The macOS module is type-checked for `aarch64-apple-darwin` against the real
+  crate, but has not been run on a Mac; that observation is tracked with the
+  signed `.dmg` in the packaging work. Without a tray the app keeps GPUI's
+  default quit-on-last-window-closed so it can never end up invisible.
 
 Windows is out of scope until the parity predicate holds on the first two.
 

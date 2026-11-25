@@ -4,8 +4,10 @@
 //! a normal headless or panel-less environment rather than a failure.
 
 use std::process::Command;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use candela_desktop::domain::process::{ManagedProcess, ProcessState, RuntimeKind};
 use candela_desktop::services::tray;
 
 fn busctl(args: &[&str]) -> Option<String> {
@@ -26,12 +28,35 @@ fn the_watcher_registers_the_item_and_its_menu_is_reachable() {
         return;
     }
 
-    let running = match tray::start() {
+    let mut ollama = ManagedProcess::new(RuntimeKind::Ollama, 11434);
+    ollama.state = ProcessState::Running;
+    let mut proxy = ManagedProcess::new(RuntimeKind::Proxy, 8181);
+    proxy.state = ProcessState::Stopped;
+
+    let rows: tray::Rows = Arc::new(Mutex::new(vec![ollama, proxy]));
+
+    let running = match tray::start(rows) {
         Ok(running) => running,
         // No watcher on this desktop: nothing to assert, and the app is designed
         // to keep running without an icon.
         Err(_) => return,
     };
+
+    assert_eq!(
+        running.menu_labels(),
+        [
+            "🦙  Ollama   ● Running :11434",
+            "🕯️  Candela Proxy   ○ Stopped",
+            "",
+            "▶  Start All",
+            "■  Stop All",
+            "",
+            "Show Window",
+            "",
+            "Quit Candela",
+        ],
+        "the menu must report the runtimes and both bulk actions"
+    );
 
     // Registration is one bus round-trip; give it a moment.
     std::thread::sleep(Duration::from_millis(600));
@@ -97,6 +122,35 @@ fn the_watcher_registers_the_item_and_its_menu_is_reachable() {
     ])
     .unwrap_or_default();
     assert!(id.contains("candela-desktop"), "unexpected item id: {id}");
+
+    // The panel reads the entries from the menu object, so the labels are asked
+    // for over the bus rather than trusted from the in-process cache.
+    let layout = busctl(&[
+        "--user",
+        "call",
+        &bus_name,
+        "/MenuBar",
+        "com.canonical.dbusmenu",
+        "GetLayout",
+        "iias",
+        "0",
+        "10",
+        "0",
+    ])
+    .unwrap_or_default();
+
+    for expected in [
+        "Ollama",
+        "Candela Proxy",
+        "Start All",
+        "Stop All",
+        "Quit Candela",
+    ] {
+        assert!(
+            layout.contains(expected),
+            "the menu a panel reads is missing {expected:?}:\n{layout}"
+        );
+    }
 
     drop(running);
 }

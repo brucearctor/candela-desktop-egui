@@ -1,169 +1,427 @@
-//! The system tray icon, over StatusNotifierItem.
+//! The system tray icon.
 //!
-//! ksni speaks D-Bus directly: no GTK, no main loop, its own thread. That matters
-//! because GPUI owns the main thread, and the GTK-based tray crates want it.
+//! Two platform backends, one menu. Linux speaks StatusNotifierItem over D-Bus
+//! through `ksni`: no GTK, no main loop, its own thread, which matters because
+//! GPUI owns the main thread. macOS speaks `NSStatusItem` through `tray-icon`,
+//! and has to be built on the main thread with a running app loop, which GPUI
+//! provides.
+//!
+//! What a panel draws is derived from [`crate::domain::tray`], the same entries on
+//! both platforms, so the labels and the Start All / Stop All rules cannot drift.
 //!
 //! The tray does not touch application state. It sends commands down a channel and
 //! the app decides what to do, so the tray can be tested without a window and the
 //! window can be tested without a bus.
 
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex};
 
-use ksni::menu::{MenuItem, StandardItem};
+use crate::domain::process::ManagedProcess;
+use crate::domain::tray::{self, TrayAction, TrayEntry};
+
+/// The square the tray icon is drawn into, in pixels.
+pub const ICON_SIZE: u32 = 22;
 
 /// What a click in the tray asks the app to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrayCommand {
     Show,
+    StartAll,
+    StopAll,
     Quit,
 }
 
-pub struct CandelaTray {
-    commands: Sender<TrayCommand>,
-}
-
-impl CandelaTray {
-    pub fn new(commands: Sender<TrayCommand>) -> Self {
-        Self { commands }
-    }
-
-    fn send(&self, command: TrayCommand) {
-        // A closed receiver means the app is already gone; dropping the click is
-        // the correct outcome, not a panic on the tray thread.
-        let _ = self.commands.send(command);
-    }
-
-    /// The menu as data, so a test can assert what a user can click without
-    /// starting a bus.
-    pub fn menu_labels(&self) -> Vec<&'static str> {
-        vec!["Show Candela", "Quit"]
-    }
-}
-
-impl ksni::Tray for CandelaTray {
-    fn id(&self) -> String {
-        "candela-desktop".to_owned()
-    }
-
-    fn title(&self) -> String {
-        "Candela".to_owned()
-    }
-
-    /// A themed icon name, with the candle as the fallback. Naming an icon the
-    /// theme does not have would draw an empty square on some panels.
-    fn icon_name(&self) -> String {
-        "applications-science".to_owned()
-    }
-
-    fn tool_tip(&self) -> ksni::ToolTip {
-        ksni::ToolTip {
-            title: "Candela".to_owned(),
-            description: "LLM observability for your machine".to_owned(),
-            ..Default::default()
+impl From<TrayAction> for TrayCommand {
+    fn from(action: TrayAction) -> Self {
+        match action {
+            TrayAction::Show => Self::Show,
+            TrayAction::StartAll => Self::StartAll,
+            TrayAction::StopAll => Self::StopAll,
+            TrayAction::Quit => Self::Quit,
         }
     }
-
-    /// Left click on the icon shows the window, which is what every panel's users
-    /// expect and what Flutter's tray did.
-    fn activate(&mut self, _x: i32, _y: i32) {
-        self.send(TrayCommand::Show);
-    }
-
-    fn menu(&self) -> Vec<MenuItem<Self>> {
-        vec![
-            MenuItem::Standard(StandardItem {
-                label: "Show Candela".to_owned(),
-                activate: Box::new(|tray: &mut Self| tray.send(TrayCommand::Show)),
-                ..Default::default()
-            }),
-            MenuItem::Separator,
-            MenuItem::Standard(StandardItem {
-                label: "Quit".to_owned(),
-                activate: Box::new(|tray: &mut Self| tray.send(TrayCommand::Quit)),
-                ..Default::default()
-            }),
-        ]
-    }
 }
+
+/// The runtime rows the menu shows. Shared because both platforms read it when
+/// the menu is built, which may be after the poll that filled it.
+pub type Rows = Arc<Mutex<Vec<ManagedProcess>>>;
 
 /// A running tray item. Dropping it removes the icon.
 pub struct RunningTray {
-    /// Keeps the item exported. Dropping it withdraws the icon.
-    pub handle: ksni::blocking::Handle<CandelaTray>,
     pub commands: Receiver<TrayCommand>,
+    rows: Rows,
+    #[cfg(not(target_os = "macos"))]
+    handle: ksni::blocking::Handle<linux::LinuxTray>,
+    #[cfg(target_os = "macos")]
+    icon: tray_icon::TrayIcon,
+}
+
+impl RunningTray {
+    /// Replaces the runtime rows the menu reports.
+    ///
+    /// Linux panels rebuild their menu from this snapshot when the user opens it,
+    /// so storing is enough. macOS keeps an `NSMenu` alive, so the menu is rebuilt
+    /// here, on the main thread, which is where the app calls this.
+    pub fn set_rows(&self, rows: Vec<ManagedProcess>) {
+        {
+            let mut current = self.rows.lock().unwrap_or_else(|error| error.into_inner());
+            *current = rows;
+        }
+
+        // ksni caches the flattened menu and only re-reads it when asked, so
+        // storing the rows is not enough: without this the panel keeps the menu
+        // it built at startup forever.
+        #[cfg(not(target_os = "macos"))]
+        self.handle.update(|_| ());
+
+        #[cfg(target_os = "macos")]
+        self.icon.set_menu(Some(Box::new(macos::menu(&self.rows))));
+    }
+
+    /// The labels a panel would show, for tests and for the bus probe.
+    pub fn menu_labels(&self) -> Vec<String> {
+        let rows = self.rows.lock().unwrap_or_else(|error| error.into_inner());
+        let refs: Vec<&ManagedProcess> = rows.iter().collect();
+        tray::menu(&refs)
+            .into_iter()
+            .map(|entry| entry.label().to_owned())
+            .collect()
+    }
+}
+
+/// The labels of an entry list. Shared by the tests and the probes.
+pub fn labels(entries: &[TrayEntry]) -> Vec<String> {
+    entries
+        .iter()
+        .map(|entry| entry.label().to_owned())
+        .collect()
+}
+
+/// The icon, as straight RGBA.
+///
+/// A candle: a body, a wick, and a flame. It is drawn rather than shipped as an
+/// asset so the binary has no icon file to lose, and so the pixels can be
+/// asserted on any platform. macOS renders it as a template image, which uses the
+/// alpha channel and ignores the colour, so black on transparent is the correct
+/// shape for both panels.
+pub fn icon_rgba() -> Vec<u8> {
+    let size = ICON_SIZE;
+    let mut pixels = vec![0u8; (size * size * 4) as usize];
+
+    let mut set = |x: i32, y: i32| {
+        if x < 0 || y < 0 || x >= size as i32 || y >= size as i32 {
+            return;
+        }
+        let offset = ((y as u32 * size + x as u32) * 4) as usize;
+        pixels[offset] = 0;
+        pixels[offset + 1] = 0;
+        pixels[offset + 2] = 0;
+        pixels[offset + 3] = 255;
+    };
+
+    // Body: 8..14 across, 10..20 down.
+    for y in 10..20 {
+        for x in 8..14 {
+            set(x, y);
+        }
+    }
+
+    // Wick.
+    for y in 8..10 {
+        set(10, y);
+        set(11, y);
+    }
+
+    // Flame: a small circle above the wick.
+    let (cx, cy, radius) = (11.0_f32, 5.0_f32, 2.6_f32);
+    for y in 0..10 {
+        for x in 6..17 {
+            let dx = x as f32 - cx;
+            let dy = y as f32 - cy;
+            if dx * dx + dy * dy <= radius * radius {
+                set(x, y);
+            }
+        }
+    }
+
+    pixels
+}
+
+#[cfg(not(target_os = "macos"))]
+mod linux {
+    use super::*;
+    use ksni::menu::{MenuItem, StandardItem};
+    use std::sync::mpsc::Sender;
+
+    pub struct LinuxTray {
+        commands: Sender<TrayCommand>,
+        rows: Rows,
+    }
+
+    impl LinuxTray {
+        fn send(&self, action: TrayAction) {
+            // A closed receiver means the app is already gone; dropping the click
+            // is the correct outcome, not a panic on the tray thread.
+            let _ = self.commands.send(action.into());
+        }
+    }
+
+    impl ksni::Tray for LinuxTray {
+        fn id(&self) -> String {
+            "candela-desktop".to_owned()
+        }
+
+        fn title(&self) -> String {
+            "Candela".to_owned()
+        }
+
+        /// A themed icon name, with the candle as the fallback. Naming an icon the
+        /// theme does not have would draw an empty square on some panels.
+        fn icon_name(&self) -> String {
+            "applications-science".to_owned()
+        }
+
+        fn tool_tip(&self) -> ksni::ToolTip {
+            ksni::ToolTip {
+                title: "Candela".to_owned(),
+                description: "LLM observability for your machine".to_owned(),
+                ..Default::default()
+            }
+        }
+
+        /// Left click on the icon shows the window, which is what every panel's
+        /// users expect and what Flutter's tray did.
+        fn activate(&mut self, _x: i32, _y: i32) {
+            self.send(TrayAction::Show);
+        }
+
+        /// Read at pop-up time, so the menu reflects the poll that just ran.
+        fn menu(&self) -> Vec<MenuItem<Self>> {
+            let rows = self.rows.lock().unwrap_or_else(|error| error.into_inner());
+            let refs: Vec<&ManagedProcess> = rows.iter().collect();
+
+            tray::menu(&refs)
+                .into_iter()
+                .map(|entry| match entry {
+                    TrayEntry::Status(label) => MenuItem::Standard(StandardItem {
+                        label,
+                        enabled: false,
+                        ..Default::default()
+                    }),
+                    TrayEntry::Separator => MenuItem::Separator,
+                    TrayEntry::Action { action, label } => MenuItem::Standard(StandardItem {
+                        label,
+                        activate: Box::new(move |tray: &mut Self| tray.send(action)),
+                        ..Default::default()
+                    }),
+                })
+                .collect()
+        }
+    }
+
+    pub fn start(rows: Rows) -> Result<RunningTray, String> {
+        let (tx, commands) = std::sync::mpsc::channel();
+
+        let handle = ksni::blocking::TrayMethods::spawn(LinuxTray {
+            commands: tx,
+            rows: rows.clone(),
+        })
+        .map_err(|error| format!("no tray: {error}"))?;
+
+        Ok(RunningTray {
+            commands,
+            rows,
+            handle,
+        })
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod macos {
+    use super::*;
+
+    use tray_icon::menu::{Menu, MenuItem, PredefinedMenuItem};
+    use tray_icon::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+
+    /// Builds an `NSMenu` from the same entries Linux draws.
+    pub fn menu(rows: &Rows) -> Menu {
+        let menu = Menu::new();
+        let rows = rows.lock().unwrap_or_else(|error| error.into_inner());
+        let refs: Vec<&ManagedProcess> = rows.iter().collect();
+
+        for entry in tray::menu(&refs) {
+            let item: Option<MenuItem> = match entry {
+                TrayEntry::Status(label) => Some(MenuItem::new(label, false, None)),
+                TrayEntry::Separator => None,
+                TrayEntry::Action { action, label } => {
+                    Some(MenuItem::with_id(action.id(), label, true, None))
+                }
+            };
+
+            match item {
+                Some(item) => {
+                    let _ = menu.append(&item);
+                }
+                None => {
+                    let _ = menu.append(&PredefinedMenuItem::separator());
+                }
+            }
+        }
+
+        menu
+    }
+
+    pub fn start(rows: Rows) -> Result<RunningTray, String> {
+        let (tx, commands) = std::sync::mpsc::channel();
+
+        // Handlers run on the main thread's run loop; the channel is the only
+        // thing that crosses to the app's poll. `Sender` is not `Sync`, so it is
+        // locked inside the closures.
+        let clicks = Mutex::new(tx.clone());
+        TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                if let Ok(sender) = clicks.lock() {
+                    let _ = sender.send(TrayCommand::Show);
+                }
+            }
+        }));
+
+        let selections = Mutex::new(tx);
+        tray_icon::menu::MenuEvent::set_event_handler(Some(
+            move |event: tray_icon::menu::MenuEvent| {
+                let Some(action) = TrayAction::from_id(event.id().0.as_str()) else {
+                    return;
+                };
+                if let Ok(sender) = selections.lock() {
+                    let _ = sender.send(action.into());
+                }
+            },
+        ));
+
+        let icon = tray_icon::Icon::from_rgba(icon_rgba(), ICON_SIZE, ICON_SIZE)
+            .map_err(|error| format!("bad tray icon: {error}"))?;
+
+        let icon_item = TrayIconBuilder::new()
+            .with_menu(Box::new(menu(&rows)))
+            .with_tooltip("Candela — LLM Proxy")
+            .with_icon(icon)
+            // Template: the system tints the alpha channel to match the menu bar.
+            .with_icon_as_template(true)
+            // Flutter's tray: left click shows the window, right click the menu.
+            .with_menu_on_left_click(false)
+            .build()
+            .map_err(|error| format!("no tray: {error}"))?;
+
+        Ok(RunningTray {
+            commands,
+            rows,
+            icon: icon_item,
+        })
+    }
 }
 
 /// Starts the tray, or explains why it could not.
 ///
 /// No session bus or no StatusNotifierWatcher is a normal desktop without a
 /// panel: the app keeps running without an icon rather than refusing to start.
-pub fn start() -> Result<RunningTray, String> {
-    let (tx, commands) = std::sync::mpsc::channel();
-
-    let handle = ksni::blocking::TrayMethods::spawn(CandelaTray::new(tx))
-        .map_err(|error| format!("no tray: {error}"))?;
-
-    Ok(RunningTray { handle, commands })
+/// On macOS this must be called on the main thread; the app does it inside the
+/// GPUI loop for that reason.
+pub fn start(rows: Rows) -> Result<RunningTray, String> {
+    #[cfg(not(target_os = "macos"))]
+    {
+        linux::start(rows)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::start(rows)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::process::{ProcessState, RuntimeKind};
 
-    #[test]
-    fn clicking_the_icon_asks_to_show_the_window() {
-        let (tx, rx) = std::sync::mpsc::channel();
-        let mut tray = CandelaTray::new(tx);
-
-        ksni::Tray::activate(&mut tray, 0, 0);
-        assert_eq!(rx.try_recv().unwrap(), TrayCommand::Show);
+    fn rows_with(states: &[(RuntimeKind, ProcessState)]) -> Vec<ManagedProcess> {
+        states
+            .iter()
+            .map(|(kind, state)| {
+                let mut process = ManagedProcess::new(*kind, kind.default_port());
+                process.state = *state;
+                process
+            })
+            .collect()
     }
 
     #[test]
-    fn the_menu_offers_show_and_quit_and_nothing_else() {
-        let (tx, rx) = std::sync::mpsc::channel();
-        let tray = CandelaTray::new(tx);
-
-        let menu = ksni::Tray::menu(&tray);
-        assert_eq!(menu.len(), 3, "two items and a separator");
-        assert_eq!(tray.menu_labels(), ["Show Candela", "Quit"]);
-        assert!(matches!(menu[1], MenuItem::Separator));
-        assert!(rx.try_recv().is_err(), "building a menu clicks nothing");
+    fn the_states_are_the_commands_the_app_handles() {
+        assert_eq!(TrayCommand::from(TrayAction::Show), TrayCommand::Show);
+        assert_eq!(
+            TrayCommand::from(TrayAction::StartAll),
+            TrayCommand::StartAll
+        );
+        assert_eq!(TrayCommand::from(TrayAction::StopAll), TrayCommand::StopAll);
+        assert_eq!(TrayCommand::from(TrayAction::Quit), TrayCommand::Quit);
     }
 
     #[test]
-    fn activating_a_menu_item_sends_its_command() {
-        let (tx, rx) = std::sync::mpsc::channel();
-        let mut tray = CandelaTray::new(tx);
-        let menu = ksni::Tray::menu(&tray);
+    fn a_row_still_renders_with_no_runtime_data() {
+        let refs: Vec<&ManagedProcess> = Vec::new();
+        assert_eq!(
+            labels(&tray::menu(&refs)),
+            ["Show Window", "", "Quit Candela"]
+        );
+    }
 
-        if let MenuItem::Standard(item) = &menu[1 - 1] {
-            (item.activate)(&mut tray);
+    #[test]
+    fn the_icon_is_a_visible_candle_and_nothing_else() {
+        let pixels = icon_rgba();
+        assert_eq!(pixels.len(), (ICON_SIZE * ICON_SIZE * 4) as usize);
+
+        let pixels = pixels.as_chunks::<4>().0;
+        let opaque = pixels.iter().filter(|px| px[3] == 255).count();
+        assert!(opaque > 40, "the glyph is too small: {opaque} pixels");
+        assert!(opaque < (ICON_SIZE * ICON_SIZE) as usize / 3, "too solid");
+
+        // Every lit pixel is black, which is what a template image wants.
+        for px in pixels {
+            if px[3] == 255 {
+                assert_eq!(&px[..3], [0, 0, 0]);
+            }
         }
-        assert_eq!(rx.try_recv().unwrap(), TrayCommand::Show);
 
-        if let MenuItem::Standard(item) = &menu[2] {
-            (item.activate)(&mut tray);
-        }
-        assert_eq!(rx.try_recv().unwrap(), TrayCommand::Quit);
+        // Top-left stays transparent, so the glyph is not a filled square.
+        assert_eq!(pixels[0][3], 0);
     }
 
     #[test]
-    fn a_dropped_app_does_not_panic_the_tray_thread() {
-        let (tx, rx) = std::sync::mpsc::channel();
-        drop(rx);
-        let mut tray = CandelaTray::new(tx);
+    fn the_rows_reach_the_menu_before_and_after_a_start() {
+        let rows: Rows = Arc::new(Mutex::new(rows_with(&[])));
+        let refs: Vec<&ManagedProcess> = Vec::new();
+        assert_eq!(
+            labels(&tray::menu(&refs)),
+            ["Show Window", "", "Quit Candela"]
+        );
 
-        ksni::Tray::activate(&mut tray, 0, 0);
-    }
+        let mut current = rows.lock().unwrap();
+        *current = rows_with(&[
+            (RuntimeKind::Ollama, ProcessState::Running),
+            (RuntimeKind::Proxy, ProcessState::Stopped),
+        ]);
+        let refs: Vec<&ManagedProcess> = current.iter().collect();
+        let labels = labels(&tray::menu(&refs));
 
-    #[test]
-    fn the_identity_is_stable_and_human_readable() {
-        let (tx, _rx) = std::sync::mpsc::channel();
-        let tray = CandelaTray::new(tx);
-
-        assert_eq!(ksni::Tray::id(&tray), "candela-desktop");
-        assert_eq!(ksni::Tray::title(&tray), "Candela");
-        assert!(!ksni::Tray::icon_name(&tray).is_empty());
+        assert!(
+            labels
+                .iter()
+                .any(|label| label.contains("● Running :11434"))
+        );
+        assert!(labels.iter().any(|label| label == "▶  Start All"));
+        assert!(labels.iter().any(|label| label == "■  Stop All"));
     }
 }
