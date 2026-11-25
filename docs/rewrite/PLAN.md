@@ -92,7 +92,7 @@ Each phase ends in a commit and a runnable binary.
 | 10 | Diagnostics page | local checks done; team auth exchange pending |
 | 11 | Auth + onboarding | done: ADC read, token refresh, 3-step wizard writing config |
 | 12 | Process manager + local services | done: detect, start, stop, logs, health polling |
-| 13 | Tray, notifications, launch-at-login | notifications done; tray blocked on GPUI close semantics (see D17) |
+| 13 | Tray, notifications, launch-at-login | tray item done (Show/Quit, verified over the bus); notifications done; launch-at-login not started |
 | 14 | Update check + brew channel | not started |
 | 15 | Delete the Flutter tree, retarget README/CI | not started |
 

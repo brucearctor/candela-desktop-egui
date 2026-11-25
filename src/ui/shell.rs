@@ -122,6 +122,8 @@ pub struct Shell {
     page: Page,
     store: Entity<DashboardStore>,
     pages: Pages,
+    /// Kept alive so the icon stays exported for the life of the app.
+    tray: Option<ksni::blocking::Handle<crate::services::tray::CandelaTray>>,
     /// Set when no config file exists: the wizard runs instead of the app.
     needs_onboarding: bool,
     onboarding_page: Entity<onboarding::OnboardingPage>,
@@ -227,6 +229,7 @@ impl Shell {
             store,
             needs_onboarding,
             onboarding_page,
+            tray: None,
             pages: Pages {
                 processes,
                 traces,
@@ -240,6 +243,54 @@ impl Shell {
             focus: cx.focus_handle(),
             focused_once: false,
         }
+    }
+
+    /// Connects the tray icon to the app: left click or "Show" raises the window,
+    /// "Quit" exits.
+    ///
+    /// The channel is polled rather than awaited on a blocking thread, so a quit
+    /// during a poll still lands before the next frame.
+    pub fn attach_tray(
+        &mut self,
+        tray: crate::services::tray::RunningTray,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::services::tray::TrayCommand;
+
+        let crate::services::tray::RunningTray { handle, commands } = tray;
+        self.tray = Some(handle);
+
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(250))
+                    .await;
+
+                while let Ok(command) = commands.try_recv() {
+                    let alive = this
+                        .update(cx, |_, cx| {
+                            // One line per command: a tray that does nothing is
+                            // otherwise indistinguishable from a tray that never
+                            // received the click.
+                            eprintln!("candela: tray {command:?}");
+                            match command {
+                                TrayCommand::Show => cx.activate(true),
+                                TrayCommand::Quit => cx.quit(),
+                            }
+                        })
+                        .is_ok();
+
+                    if !alive {
+                        return;
+                    }
+                }
+
+                if this.update(cx, |_, _| ()).is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
     }
 
     /// True while the first-run wizard owns the window.

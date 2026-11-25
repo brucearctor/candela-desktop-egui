@@ -183,6 +183,16 @@ event loop is finished. So the Flutter behaviour ("close hides, tray icon brings
 it back") cannot be reproduced by intercepting close alone.
 
 The reachable shape is a StatusNotifierItem on D-Bus (`ksni`, pure Rust, no GTK)
-that owns the Show and Quit menu items, plus a window that is closed by the user
-only when they mean it. That is the next slice, and it is verifiable without a
-panel that renders tray icons: the item can be introspected over the session bus.
+that owns the Show and Quit menu items. That is now implemented and verified
+without a panel that draws tray icons: the item registers with the desktop's
+StatusNotifierWatcher, answers `org.kde.StatusNotifierItem` on the bus, and its
+menu is a `com.canonical.dbusmenu` object at `/MenuBar`.
+
+Measured, not assumed: the item must be started **before** GPUI's run loop. Started
+from inside the loop, its D-Bus connection opened but never owned
+`org.kde.StatusNotifierItem-<pid>-1`, so no panel could see it; before the loop it
+registers every time. `main` starts it first for that reason.
+
+Still true: closing the window ends the process. GPUI exposes no close veto, so
+"minimise to tray" is not reachable until either GPUI grows one or the window is
+replaced by a hidden one that the tray re-shows.

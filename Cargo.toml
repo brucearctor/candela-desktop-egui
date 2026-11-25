@@ -28,6 +28,9 @@ ureq = "3"
 # affinity, so it does not fight GPUI for the UI thread.
 notify-rust = "4"
 
+# StatusNotifierItem tray over D-Bus: pure Rust, no GTK, own thread.
+ksni = { version = "0.3", default-features = false, features = ["blocking", "async-io"] }
+
 # Protobuf messages, generated from the vendored protos in build.rs.
 buffa = "0.9"
 buffa-types = "0.9"
