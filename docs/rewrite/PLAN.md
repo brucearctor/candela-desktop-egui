@@ -61,8 +61,8 @@ Each phase ends in a commit and a runnable binary.
 | 1 | Domain types + aggregation | ported tests pass, no IO |
 | 2 | Config load/parse + validation | a real `config.yaml` parses, issues surface |
 | 3 | Theme + shell (sidebar, routing, empty pages) | click through all 8 pages |
-| 4 | RPC client + fixtures | dashboard data renders from a live proxy |
-| 5 | Today page + budget/grant cards | spend vs budget matches the CLI |
+| 4 | Local JSON client + fake proxy fixture | dashboard data renders from a live endpoint |
+| 5 | Today page + budget/grant cards | spend matches the endpoint's spans |
 | 6 | Dashboard page (charts, ranges, scope toggle) | range switches refetch |
 | 7 | Traces page (filter, sort, expand) | a span detail shows prompt/completion |
 | 8 | Models + Catalog pages | admin toggle writes through |
@@ -73,6 +73,16 @@ Each phase ends in a commit and a runnable binary.
 | 13 | Tray, notifications, launch-at-login | close minimises, 80% alert fires |
 | 14 | Update check + brew channel | version banner appears |
 | 15 | Delete the Flutter tree, retarget README/CI | `main` is Rust only |
+
+## Known gaps carried from the Flutter app
+
+- The local endpoint returns at most 200 spans covering the last seven days. A
+  30-day view is a sample. Fixing it needs a server-side range/pagination
+  parameter; until then the UI says so.
+- Team mode (Connect over protobuf, budget and grants) is not ported yet. The
+  Today page says so rather than drawing an empty budget bar.
+- Nothing polls for window visibility yet, so a hidden window still ticks. The
+  domain state machine already models it (`Dashboard::set_visible`).
 
 ## Platform default
 

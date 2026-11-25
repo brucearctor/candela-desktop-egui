@@ -67,6 +67,18 @@ impl LoadedConfig {
     pub fn exists(&self) -> bool {
         self.source == ConfigSource::File
     }
+
+    /// Defaults attributed to a path, for tests and for a config that could not
+    /// even be named.
+    pub fn missing(path: impl Into<PathBuf>) -> Self {
+        Self {
+            config: CandelaConfig::default(),
+            path: path.into(),
+            source: ConfigSource::Missing,
+            modified_at: None,
+            warnings: Vec::new(),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]

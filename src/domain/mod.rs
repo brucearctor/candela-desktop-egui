@@ -3,4 +3,5 @@
 pub mod budget;
 pub mod config;
 pub mod dashboard;
+pub mod format;
 pub mod usage;

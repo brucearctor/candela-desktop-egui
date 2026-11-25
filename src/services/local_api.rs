@@ -25,6 +25,7 @@ const MAX_BODY_BYTES: u64 = 8 * 1024 * 1024;
 
 const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
+#[derive(Clone)]
 pub struct LocalApi {
     agent: ureq::Agent,
     base_url: String,
@@ -127,6 +128,10 @@ struct SpanJson {
     #[serde(default)]
     duration_ms: f64,
     #[serde(default)]
+    cache_read_tokens: i64,
+    #[serde(default)]
+    cache_creation_tokens: i64,
+    #[serde(default)]
     status: String,
     #[serde(default)]
     timestamp: String,
@@ -169,6 +174,8 @@ pub fn parse_spans(body: &str) -> Result<ParsedSpans, String> {
             total_tokens: tokens(raw.total_tokens),
             cost_usd: raw.cost_usd,
             duration_ms: raw.duration_ms,
+            cache_read_tokens: tokens(raw.cache_read_tokens),
+            cache_creation_tokens: tokens(raw.cache_creation_tokens),
             status: SpanStatus::parse(&raw.status),
             timestamp,
             name: raw.name,

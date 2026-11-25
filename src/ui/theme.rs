@@ -170,6 +170,23 @@ pub fn apply(mode: ThemeMode, cx: &mut App) {
     colors.button_active = color(palette.bg_hover);
     colors.button_foreground = color(palette.text_primary);
 
+    // Buttons resolve their variants from their own tokens first and only fall
+    // back to `primary`, so overriding `primary` alone leaves a primary button
+    // painted in the library's blue.
+    colors.button_primary = color(palette.accent);
+    colors.button_primary_hover = color(palette.accent_hover);
+    colors.button_primary_active = color(palette.accent_hover);
+    colors.button_primary_foreground = color(palette.bg_primary);
+
+    colors.progress_bar = color(palette.accent);
+    colors.slider_bar = color(palette.accent);
+    colors.slider_thumb = color(palette.accent);
+    colors.switch = color(palette.accent);
+    colors.list_active = color(palette.bg_hover);
+    colors.list_active_border = color(palette.accent);
+    colors.tab_active = color(palette.bg_hover);
+    colors.tab_active_foreground = color(palette.text_primary);
+
     colors.scrollbar = color(palette.bg_secondary);
     colors.scrollbar_thumb = color(palette.border);
     colors.scrollbar_thumb_hover = color(palette.bg_hover);
@@ -178,6 +195,11 @@ pub fn apply(mode: ThemeMode, cx: &mut App) {
         a: 0.55,
         ..color(palette.bg_primary)
     };
+
+    // Components read the resolved `tokens`, not `colors`, so a colour set only
+    // on `colors` still paints in the library's blue. Rebuilding the tokens from
+    // the colours keeps the two halves of the theme agreeing.
+    theme.tokens = theme.colors.into();
 }
 
 /// The palette a reader sees, for tests that assert the theme is actually dark.

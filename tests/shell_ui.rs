@@ -1,16 +1,30 @@
 //! The shell's navigation, driven the way a user drives it.
 
+use candela_desktop::services::config::LoadedConfig;
+use candela_desktop::services::local_api::LocalApi;
 use candela_desktop::ui::shell::{self, Page, Shell};
+use candela_desktop::ui::store::DashboardStore;
 // Explicit imports: `gpui_kit::*` also pulls GPUI's own `test` macro, which
 // shadows the builtin attribute and makes `#[gpui_kit::test]` recurse.
-use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext};
 
 fn boot(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
         shell::init(cx);
     });
-    cx.add_window_view(|_, cx| Shell::new(cx))
+    cx.add_window_view(|_, cx| {
+        // A closed port and no `start`: no polling, no network, no timers. The
+        // page renders its error state, which is what an unconfigured install
+        // shows anyway.
+        let store = cx.new(|_| {
+            DashboardStore::with_api(
+                LocalApi::with_base_url("http://127.0.0.1:1"),
+                LoadedConfig::missing("/nonexistent/config.yaml"),
+            )
+        });
+        Shell::with_store(store, cx)
+    })
 }
 
 fn current_page(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Page {

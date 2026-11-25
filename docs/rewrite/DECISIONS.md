@@ -64,3 +64,41 @@ notifications, launch-at-login, brew) sit behind one trait with a Linux
 implementation first. macOS implementations land behind `#[cfg(target_os =
 "macos")]`, untested here, and are called out as untested in their commits.
 Windows is out of scope until the parity predicate holds on Linux and macOS.
+
+## D7 — Solo mode reads the local JSON endpoint, not Connect/protobuf
+
+`/_local/api/traces` on the sidecar is the whole contract for solo mode. Connect
+and protobuf exist for team mode only, so the rewrite can prove the dashboard
+path end to end before any codegen is in the tree.
+
+Read from `cmd/candela/traces_handler.go`, not from the Dart model. Two facts
+that changed the design:
+
+- The handler clamps `limit` to 200 and always queries the last 7 days. The
+  Flutter app asked for 2000 spans for a 30-day view and silently got 200 spans
+  of 7-day data. The Rust client clamps to the same 200 and the wide-range view
+  states the truncation.
+- The payload already carries `cache_read_tokens` and `cache_creation_tokens`.
+  The Dart model dropped them before the cache badges could read them, so every
+  cache badge in the shipped app read 0%.
+
+## D8 — `AllAssets`, not `Assets`
+
+`gpui_kit::assets::Assets` embeds a 106-icon default bundle and returns `None`
+for any other path. GPUI draws nothing for an unresolvable SVG and logs nothing
+outside debug builds, so five of eight sidebar icons rendered as blank space.
+The app embeds `AllAssets`, which covers the full Lucide and GPUI Kit catalog.
+
+## D9 — The shell holds focus
+
+GPUI dispatches a key event from the focused element. With nothing focused,
+every `KeyBinding` in the app silently does nothing. The shell tracks a focus
+handle and takes focus on first render, which also keeps shortcuts working after
+a click on empty chrome.
+
+## D10 — Theme: colours and tokens are set together
+
+Components paint from `Theme::tokens`, a resolved snapshot, not from
+`Theme::colors`. Setting only `colors` leaves every component in the library's
+default palette while custom `div`s look right. `theme::apply` rebuilds `tokens`
+from `colors` at the end so the two cannot disagree.

@@ -11,6 +11,8 @@ use gpui_kit::component::sidebar::{Sidebar, SidebarMenu, SidebarMenuItem};
 use gpui_kit::component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::*;
 
+use crate::ui::pages::today;
+use crate::ui::store::DashboardStore;
 use crate::ui::theme;
 
 gpui_kit::actions!(
@@ -114,6 +116,7 @@ impl Page {
 
 pub struct Shell {
     page: Page,
+    store: Entity<DashboardStore>,
     collapsed: bool,
     /// The shell holds focus so page shortcuts still fire after a click on
     /// empty chrome. Without a focused element GPUI has nowhere to dispatch a
@@ -123,10 +126,22 @@ pub struct Shell {
 }
 
 impl Shell {
+    /// The application shell: reads config, points at the local proxy, and
+    /// starts polling.
     pub fn new(cx: &mut Context<Self>) -> Self {
+        let store = cx.new(DashboardStore::new);
+        store.update(cx, |store, cx| store.start(cx));
+        Self::with_store(store, cx)
+    }
+
+    /// A shell around an existing store. Tests use this so a window can be
+    /// rendered without a proxy, a poll timer, or a real config on disk.
+    pub fn with_store(store: Entity<DashboardStore>, cx: &mut Context<Self>) -> Self {
         theme::apply(ThemeMode::Dark, cx);
+
         Self {
             page: Page::Today,
+            store,
             collapsed: false,
             focus: cx.focus_handle(),
             focused_once: false,
@@ -183,7 +198,11 @@ impl Shell {
             )
     }
 
-    fn page_body(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub fn store(&self) -> &Entity<DashboardStore> {
+        &self.store
+    }
+
+    fn page_body(&self, cx: &mut Context<Self>) -> AnyElement {
         let page = self.page;
 
         v_flex()
@@ -207,20 +226,28 @@ impl Shell {
                             .child(page.purpose()),
                     ),
             )
+            .child(content(page, &self.store, cx))
+            .into_any_element()
+    }
+}
+
+/// The selected page's body. Each port moves a match arm from the placeholder
+/// to a real view.
+fn content(page: Page, store: &Entity<DashboardStore>, cx: &App) -> AnyElement {
+    match page {
+        Page::Today => today::render(store, cx),
+        _ => v_flex()
+            .flex_1()
+            .w_full()
+            .items_center()
+            .justify_center()
             .child(
-                v_flex()
-                    .flex_1()
-                    .w_full()
-                    .items_center()
-                    .justify_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(cx.theme().muted_foreground)
-                            .child("This page has not been ported yet."),
-                    ),
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child("This page has not been ported yet."),
             )
+            .into_any_element(),
     }
 }
 

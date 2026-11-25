@@ -19,6 +19,9 @@ pub struct SpanRecord {
     pub total_tokens: u64,
     pub cost_usd: f64,
     pub duration_ms: f64,
+    /// Tokens served from the provider's prompt cache.
+    pub cache_read_tokens: u64,
+    pub cache_creation_tokens: u64,
     pub status: SpanStatus,
     pub timestamp: Timestamp,
     pub name: String,
@@ -207,6 +210,8 @@ pub fn breakdown_by_model(spans: &[SpanRecord]) -> Vec<ModelBreakdown> {
         row.output_tokens += span.output_tokens;
         row.cost_usd += span.cost_usd;
         row.avg_latency_ms += span.duration_ms;
+        row.cache_read_tokens += span.cache_read_tokens;
+        row.cache_creation_tokens += span.cache_creation_tokens;
     }
 
     for row in &mut groups {
@@ -234,6 +239,8 @@ mod tests {
             total_tokens: 150,
             cost_usd: cost,
             duration_ms: latency,
+            cache_read_tokens: 0,
+            cache_creation_tokens: 0,
             status: SpanStatus::Ok,
             timestamp: "2026-11-25T00:00:00Z".parse().unwrap(),
             name: "chat".into(),
