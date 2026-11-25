@@ -12,7 +12,7 @@ use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::ui::catalog_store::CatalogStore;
-use crate::ui::pages::{catalog, dashboard, today, traces};
+use crate::ui::pages::{catalog, dashboard, models, today, traces};
 use crate::ui::store::DashboardStore;
 use crate::ui::theme;
 
@@ -120,6 +120,7 @@ pub struct Shell {
     store: Entity<DashboardStore>,
     traces: Entity<traces::TracesPage>,
     catalog: Entity<catalog::CatalogPage>,
+    models: Entity<models::ModelsPage>,
     collapsed: bool,
     /// The shell holds focus so page shortcuts still fire after a click on
     /// empty chrome. Without a focused element GPUI has nowhere to dispatch a
@@ -155,13 +156,19 @@ impl Shell {
             store.start(cx);
             store
         });
+        let models_store = catalog_store.clone();
         let catalog = cx.new(|cx| catalog::CatalogPage::new(catalog_store, window, cx));
+
+        let models_dashboard = store.clone();
+        let models =
+            cx.new(|cx| models::ModelsPage::new(models_store, models_dashboard, window, cx));
 
         Self {
             page: Page::Today,
             store,
             traces,
             catalog,
+            models,
             collapsed: false,
             focus: cx.focus_handle(),
             focused_once: false,
@@ -239,6 +246,7 @@ impl Shell {
                 &self.store,
                 &self.traces,
                 &self.catalog,
+                &self.models,
                 cx,
             ))
             .into_any_element()
@@ -252,6 +260,7 @@ fn content(
     store: &Entity<DashboardStore>,
     traces: &Entity<traces::TracesPage>,
     catalog: &Entity<catalog::CatalogPage>,
+    models: &Entity<models::ModelsPage>,
     cx: &App,
 ) -> AnyElement {
     match page {
@@ -259,6 +268,7 @@ fn content(
         Page::Dashboard => dashboard::render(store, cx),
         Page::Traces => traces.clone().into_any_element(),
         Page::Catalog => catalog.clone().into_any_element(),
+        Page::Models => models.clone().into_any_element(),
         _ => v_flex()
             .flex_1()
             .w_full()

@@ -6,6 +6,7 @@ pub mod comparison;
 pub mod config;
 pub mod dashboard;
 pub mod format;
+pub mod model_usage;
 pub mod series;
 pub mod traces;
 pub mod usage;
