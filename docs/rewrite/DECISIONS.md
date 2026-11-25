@@ -160,9 +160,13 @@ Three shapes the wire forced:
 - `BudgetGrant` carries no expiry, so a grant is treated as unexpiring rather
   than given an invented deadline that would warn falsely.
 
-Known gap: the same response also carries a usage summary and per-model rows, and
-those are not mapped yet. Budget cards are correct in team mode; the call list is
-still the machine's own.
+The usage summary and per-model rows are mapped now, so totals, series and the
+model table come from the server in team mode. There is no per-call series in the
+response, only a total; it is spread evenly across the window and the chart says
+"evenly spread" rather than presenting a flat line as measurement.
+
+Remaining hole: the response carries aggregates, not spans, so the Traces table
+needs `TraceService.SearchSpans` rather than a mapping change.
 
 ## D16 — Notifications go over D-Bus, not through GTK
 

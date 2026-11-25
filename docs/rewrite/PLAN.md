@@ -84,7 +84,7 @@ Each phase ends in a commit and a runnable binary.
 | 3 | Theme + shell + routing | done |
 | 4 | Local JSON client + fixture proxy | done |
 | 5 | Today page | done for solo mode; team budget/grants pending |
-| 6 | Dashboard page | done; team mode reads budget, not yet team spans |
+| 6 | Dashboard page | done; team mode reads the server's usage, models and budget |
 | 7 | Traces page | done; detail has no prompt/completion because the endpoint has none |
 | 8 | Models + Catalog pages | done; both need a team backend for the catalog |
 | 8b | Search page | done, native over the span snapshot (no webview) |
