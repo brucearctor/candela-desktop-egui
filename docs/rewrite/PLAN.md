@@ -94,6 +94,7 @@ Each phase ends in a commit and a runnable binary.
 | 12 | Process manager + local services | done: detect, start, stop, logs, health polling |
 | 13 | Tray, notifications, launch-at-login | tray item done (Show/Quit, verified over the bus); notifications done; launch-at-login not started |
 | 14 | Update check + brew channel | not started |
+| 14b | IDE config writer (Continue, Zed, Open Design) | done |
 | 15 | Delete the Flutter tree, retarget README/CI | not started |
 
 The Search page was the one place a straight port was impossible: Flutter embedded

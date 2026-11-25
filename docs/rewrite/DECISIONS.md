@@ -206,3 +206,14 @@ registers every time. `main` starts it first for that reason.
 Still true: closing the window ends the process. GPUI exposes no close veto, so
 "minimise to tray" is not reachable until either GPUI grows one or the window is
 replaced by a hidden one that the tray re-shows.
+
+## D18 — IDE config writes merge into the user's JSON, never replace it
+
+These files belong to other tools. The merge functions are pure over
+`serde_json::Value` so the rules are testable without a real install, and two
+properties are asserted per tool: everything not ours survives, and running the
+merge twice produces the same bytes.
+
+Open Design's `.od/` directory is required to exist and is never created. Its
+absence is the signal that the directory is not a project, and creating one would
+litter a path the user never pointed at.
