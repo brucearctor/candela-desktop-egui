@@ -2,6 +2,7 @@
 
 pub mod alerts;
 pub mod auth;
+pub mod autostart;
 pub mod budget;
 pub mod catalog;
 pub mod comparison;

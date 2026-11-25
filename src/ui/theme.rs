@@ -191,7 +191,11 @@ pub fn apply(mode: ThemeMode, cx: &mut App) {
     colors.progress_bar = color(palette.accent);
     colors.slider_bar = color(palette.accent);
     colors.slider_thumb = color(palette.accent);
-    colors.switch = color(palette.accent);
+    // `switch` is the *unchecked* track, not the accent. Painting it with the
+    // brand colour made every switch read as on, whatever its state: the checked
+    // fill comes from `primary`.
+    colors.switch = color(palette.bg_hover);
+    colors.switch_thumb = color(palette.text_primary);
     colors.list_active = color(palette.bg_hover);
     colors.list_active_border = color(palette.accent);
     colors.tab_active = color(palette.bg_hover);

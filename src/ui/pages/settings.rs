@@ -16,6 +16,7 @@ use gpui_kit::*;
 
 use crate::domain::config::{CacheTtl, CachingMode};
 use crate::domain::format;
+use crate::services::autostart;
 use crate::services::config_edit;
 use crate::services::ide;
 use crate::ui::store::DashboardStore;
@@ -48,6 +49,8 @@ pub struct SettingsPage {
     /// Open Design projects found under the home directory.
     ide_projects: Vec<std::path::PathBuf>,
     ide_scanning: bool,
+    /// Last outcome of the start-at-login toggle.
+    login_status: Option<(bool, String)>,
     focus: FocusHandle,
 }
 
@@ -80,8 +83,43 @@ impl SettingsPage {
             ide_status: None,
             ide_projects: Vec::new(),
             ide_scanning: false,
+            login_status: None,
             focus: cx.focus_handle(),
         }
+    }
+
+    /// The current autostart state, for the toggle and for tests.
+    pub fn login_state(&self) -> crate::domain::autostart::AutostartState {
+        autostart::state(&crate::services::paths::Paths::from_env())
+    }
+
+    /// Enables or disables starting at login.
+    ///
+    /// A file at our path that this app did not write is reported and left alone:
+    /// the toggle must not destroy someone else's entry to look like it worked.
+    pub fn set_login_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        let paths = crate::services::paths::Paths::from_env();
+
+        self.login_status = Some(if enabled {
+            match autostart::enable(&paths) {
+                Ok(path) => (true, format!("enabled: {}", path.display())),
+                Err(error) => (false, error.to_string()),
+            }
+        } else {
+            match autostart::disable(&paths) {
+                Ok(removed) => (
+                    true,
+                    if removed {
+                        "disabled".to_owned()
+                    } else {
+                        "already off".to_owned()
+                    },
+                ),
+                Err(error) => (false, error.to_string()),
+            }
+        });
+
+        cx.notify();
     }
 
     /// The base URL an OpenAI-compatible client should use.
@@ -219,6 +257,7 @@ impl Render for SettingsPage {
                     .p_6()
                     .overflow_y_scrollbar()
                     .child(self.connection_section(&config, cx))
+                    .child(self.login_section(cx))
                     .child(self.ide_section(cx))
                     .child(self.caching_section(&config, cx))
                     .child(self.optimizations_section(&config, cx))
@@ -313,6 +352,61 @@ impl SettingsPage {
                     div().into_any_element(),
                     cx,
                 )),
+        )
+    }
+
+    /// Starts the app when the session starts.
+    fn login_section(&self, cx: &mut Context<Self>) -> AnyElement {
+        let state = self.login_state();
+        let enabled = state.is_enabled();
+
+        let mut body = v_flex().gap_2().child(field_row(
+            "Start Candela at login",
+            match state {
+                crate::domain::autostart::AutostartState::Absent => {
+                    "No autostart entry. Writes ~/.config/autostart/candela-desktop.desktop"
+                        .to_owned()
+                }
+                crate::domain::autostart::AutostartState::Enabled => {
+                    "Launches with your session".to_owned()
+                }
+                crate::domain::autostart::AutostartState::Foreign => {
+                    "An entry exists that Candela did not write. It is left untouched.".to_owned()
+                }
+            },
+            Switch::new("settings-login")
+                .checked(enabled)
+                .when(
+                    state != crate::domain::autostart::AutostartState::Foreign,
+                    |switch| {
+                        switch.on_click(cx.listener(|this, _, _, cx| {
+                            let next = !this.login_state().is_enabled();
+                            this.set_login_enabled(next, cx);
+                        }))
+                    },
+                )
+                .into_any_element(),
+            cx,
+        ));
+
+        if let Some((ok, text)) = &self.login_status {
+            body = body.child(
+                div()
+                    .text_xs()
+                    .text_color(if *ok {
+                        cx.theme().success
+                    } else {
+                        cx.theme().danger
+                    })
+                    .child(text.clone()),
+            );
+        }
+
+        section(
+            "Startup",
+            "A login entry is one desktop file, and it is only removed when Candela wrote it.",
+            cx,
+            body,
         )
     }
 
