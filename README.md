@@ -1,165 +1,114 @@
 # 🕯️ Candela Desktop
 
-Native macOS desktop app for [Candela](https://github.com/candelahq/candela) — the OTel-native LLM observability platform. Built with Flutter.
+Native desktop app for [Candela](https://github.com/candelahq/candela) — the OTel-native
+LLM observability platform. Written in Rust with [GPUI](https://gpui.rs), the UI
+framework behind Zed.
 
 [![CI](https://github.com/candelahq/candela-desktop/actions/workflows/ci.yml/badge.svg)](https://github.com/candelahq/candela-desktop/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
-## Install
+## Build and run
 
 ```bash
-# macOS (Apple Silicon / arm64)
-brew install --cask candelahq/tap/candela-desktop
+mise install            # Rust and lefthook at the pinned versions
+lefthook install        # git hooks, once per clone
+cargo run               # opens the window
 ```
 
-Or download the latest `.dmg` from [GitHub Releases](https://github.com/candelahq/candela-desktop/releases).
+Without mise: `rust-toolchain.toml` pins the compiler for rustup, and
+`flake.nix` provides a shell with the Linux windowing libraries GPUI needs.
 
-> **Requires `candela` CLI v0.5.7+** — the desktop app uses the `ModelCatalogService` and consolidated `GetDashboardData` RPCs introduced in v0.5.7. Install with:
-> ```bash
-> brew install candelahq/tap/candela
-> ```
+On Linux the build needs `libxkbcommon`, `wayland`, `vulkan-loader`, `fontconfig`
+and `pkg-config`. A Debian/Ubuntu list is in `.github/workflows/ci.yaml`.
 
----
+## What it does
 
-## Features
+### Today
+Spend, tokens and latency for the current day, the budget and grant card when a
+team backend provides one, the per-model split, and the Local Services card that
+starts and stops local runtimes.
 
-### 🖥️ Dashboard
-- **Consolidated data fetch** — a single `GetDashboardData` RPC retrieves usage, budget, grants, and cache telemetry atomically
-- **Today view** — real-time spend vs. daily budget with grant-first waterfall display
-- **Time-series charts** — token and cost trends with model breakdown
-- **Dynamic user scope** — toggle between personal and team-wide views in team mode
-- **Visibility-aware polling** — pauses background refreshes when app is backgrounded (60s interval, 50s client-side TTL cache)
+### Dashboard
+Usage over time with range and scope controls, cost and token charts, per-model
+breakdown, and a model filter that narrows the numbers without refetching.
 
-### 💰 Budget & Grants
-- Daily budget progress with color-coded urgency (green → yellow → red)
-- Active grant list with individual remaining amounts and reset countdowns
-- **Native budget notifications** — macOS alerts at 80% and 100% spend thresholds (fires once per crossing)
-- Team-mode: per-user usage attribution and leaderboard
+### Traces
+Searchable, filterable span table with sortable columns and an expandable detail
+row: identifiers, tokens, timing, a latency bar, and prompt/completion text when
+the backend stores it.
 
-### 🔍 Traces
-- Searchable, filterable span list with sortable columns
-- Expandable detail rows with full prompt/completion, token counts, latency, and cost
-- Latency visualization per span
+### Search
+Native full-text search over the current window's spans. An id match outranks a
+model match, and each row names the field that matched.
 
-### 📊 Models
-- Per-model stats: cost/call, tokens/call, output ratio, efficiency metrics
-- Model pricing columns and cache efficiency badges
-- Cache hit rates and cache cost breakdown (Anthropic write vs. read pricing)
+### Models and Catalog
+The catalog as the team backend reports it, with enable and delete for admins
+behind `update_mask`, plus a Usage tab computing per-model cost, cache tier and
+output ratio.
 
-### 📚 Model Catalog
-- Browse the full model catalog with search and provider/category filters
-- View per-model pricing (input/output per 1M tokens) and context window sizes
-- **Admin mode** — enable/disable models and delete catalog entries (database-backed catalogs)
-- Source badge shows catalog origin (config file vs. database)
+### Settings
+Config written back with comments intact, prompt-caching controls, optimizations,
+start-at-login, the IDE integration below, and the update check.
 
-### 🩺 Diagnostics
-- Comprehensive auth, config, provider connectivity, and runtime health checks
-- Streaming diagnostic log with pass/fail/warn results
-- Tests team backend ID token exchange and remote connectivity
-- Identity card with ADC credential status and token expiry
+### Diagnostics
+CLI, config, proxy, runtime and credential checks from one button. Every failure
+names the command that fixes it.
 
-### ⚙️ Settings
-- **Prompt caching controls** — toggle Anthropic cache TTL (5m default, 1h for long coding sessions)
-- **Mode switcher** — Solo, Solo + Cloud, Team
-- Config YAML editor for `~/.config/candela/config.yaml` with live validation
-- Theme switcher (light/dark/system), launch-at-login, proxy port config
+### IDE integration
+Writes the proxy endpoint into Continue, Zed and Open Design configs by merging
+into the user's JSON. Existing entries and unrelated keys survive; running it
+twice does not grow the file.
 
-### 🔐 Authentication
-- Native OAuth2 via `candela auth login` — no `gcloud` CLI dependency
-- ADC credential status with real expiry display (not a hardcoded 15-min fallback)
-- Direct token refresh against Google's token endpoint
-
-### 🔄 Auto-Update & CLI Management
-- Detects missing `candela` CLI and offers one-click `brew install`
-- Shows upgrade banners when a newer CLI version is available
-- Self-update via `brew upgrade --cask` from system tray menu
-
-### 🚀 Local Service Management
-- Start/stop local model runtimes (Ollama, vLLM, LM Studio) from the UI
-- Auto-detect running processes and health-check polling
-- Process log viewer with recent output ring buffer
-
-### 🔧 IDE Integration
-- Auto-configure proxy endpoint for Continue (VS Code/JetBrains), Zed, and Open Design
-- Merges config entries non-destructively (in-place update or prepend)
-
-### 🎓 Onboarding
-- Guided first-run setup — detects missing config and walks through initial configuration
-- Auto-starts proxy on boot when configured
-
-### 🎨 UX
-- Full dark and light themes with system preference detection
-- API keys stored in macOS Keychain
-- Minimize-to-tray with menu bar icon (right-click to quit)
-
----
-
-## CLI Integration
-
-Candela Desktop requires the [`candela` CLI](https://github.com/candelahq/candela) running as a local proxy:
-
-```bash
-brew install candelahq/tap/candela
-candela start          # background daemon on :8181
-candela status         # check running state
-```
-
-The desktop app auto-detects the CLI on startup, starts it if needed, and shows install/upgrade prompts if missing or outdated.
-
----
-
-## Development
-
-### Prerequisites
-
-- Flutter 3.x / Dart 3.x (via `nix develop` or manual install)
-- macOS (desktop target only)
-- `candela` CLI running locally for full feature testing
-
-### Setup
-
-```bash
-git clone https://github.com/candelahq/candela-desktop.git
-cd candela-desktop
-
-# With Nix (recommended — pins Flutter + Dart versions)
-nix develop
-flutter pub get
-flutter run -d macos
-
-# Without Nix
-flutter pub get
-flutter run -d macos
-```
-
-### Proto Generation
-
-Proto stubs are generated from [candelahq/candela-protos](https://github.com/candelahq/candela-protos) via BSR:
-
-```bash
-buf generate   # requires buf + BUF_TOKEN
-```
-
-### Testing
-
-```bash
-flutter test                     # unit + widget tests (~855 tests)
-flutter test integration_test/   # E2E integration tests (requires macOS runner)
-flutter analyze                  # static analysis + lint
-```
-
-The integration test suite covers: app boot, dashboard empty state, onboarding flow, navigation, and settings screen.
-
----
+### Desktop behaviour
+A StatusNotifierItem tray with Show and Quit, 80% and 100% budget notifications
+over D-Bus, start-at-login through the autostart directory (only its own entry is
+ever removed), and an update check with a `brew upgrade --cask` path for Homebrew
+installs.
 
 ## Architecture
 
-- **State management**: [Riverpod 3.x](https://riverpod.dev) with code-gen (`@riverpod`)
-- **RPC**: ConnectRPC via generated Dart stubs from BSR
-- **Key provider**: `DashboardController` — class-based Riverpod Notifier with reactive polling, immutable state snapshots (`copyWith`), and disposal guards; drives all screens and eliminates redundant per-screen fetches
-- **Auth**: Native ADC (`CandelaAuthService`) reads the ADC credentials file and refreshes tokens directly against `oauth2.googleapis.com` — no gcloud CLI dependency
+Three layers, dependencies point down:
 
----
+| Layer | Owns | Does not |
+| --- | --- | --- |
+| `src/domain/` | pure types and state transitions | touch files, sockets or processes |
+| `src/services/` | every side effect, plus parsing untrusted input | render anything |
+| `src/ui/` | GPUI views, entities, theming | perform IO |
+
+`CONTRIBUTING.md` documents the hook contract, the commit format and the two GPUI
+traps this codebase hit. `docs/rewrite/` holds the migration plan and a decision
+log with the reasoning behind each non-obvious choice.
+
+## Testing
+
+```bash
+cargo test --lib          # domain and service tests
+cargo test                # plus the headless UI suites
+cargo clippy --all-targets --workspace -- -D warnings
+```
+
+The UI suites render real GPUI windows headlessly and drive key bindings, so
+navigation and page state are asserted in CI without a compositor.
+
+Several tests are real rather than mocked: the process manager spawns
+`python3 -m http.server` and stops it, the Connect client round-trips protobuf
+over HTTP for the budget, usage and span RPCs, and the tray test asserts the item
+registers with the desktop's `StatusNotifierWatcher`.
+
+`scripts/fake-proxy.py` serves the local trace endpoint with realistic spans, so
+every page can be built and screenshotted without a proxy or real traffic.
+
+## Relationships
+
+- [`candela`](https://github.com/candelahq/candela) — the CLI and proxy this app reads
+- `candela-protos` — the protobuf module, vendored under `proto/`
+
+## Packaging status
+
+Linux builds from source with `cargo build --release`, and a tag publishes a
+tarball. macOS packaging (signed `.dmg` and Homebrew cask) is not ported yet: the
+Flutter pipeline produced those artifacts, and a Rust build needs its own bundling
+and signing before the cask can point at it.
 
 ## License
 
