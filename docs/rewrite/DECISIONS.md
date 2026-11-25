@@ -217,3 +217,17 @@ merge twice produces the same bytes.
 Open Design's `.od/` directory is required to exist and is never created. Its
 absence is the signal that the directory is not a project, and creating one would
 litter a path the user never pointed at.
+
+## D19 — The Flutter tree is deleted, and the cask with it
+
+The rewrite replaced every feature, so the old implementation left the repo. It is
+in git history at the baseline commit, which is what makes the deletion safe.
+
+`Casks/candela-desktop.rb` went too. It installs a `.dmg` the Rust build does not
+produce, so leaving it would publish a cask that installs a stale Flutter binary.
+Packaging for macOS is its own piece of work: bundling, signing and notarisation
+before a cask can point anywhere.
+
+`schemas/config.v1.json` stayed. No code reads it, but it specifies the YAML
+`services/config.rs` parses, and deleting it would separate the parser from its
+specification.

@@ -11,6 +11,14 @@ comparable UI complexity.
 
 ## Definition of done
 
+> **Reached, except for packaging.** Every feature the Flutter app had is
+> implemented in Rust and asserted. The one thing deliberately not copied is
+> release packaging: the Flutter pipeline produced a signed `.dmg` and a Homebrew
+> cask, and a Rust build needs its own bundling and signing before the cask can
+> point at it. That needs macOS signing credentials and a distribution decision,
+> neither of which a coding session can supply.
+
+
 The rewrite is done when this predicate holds on a real machine, not in a test
 harness:
 
@@ -95,7 +103,7 @@ Each phase ends in a commit and a runnable binary.
 | 13 | Tray, notifications, launch-at-login | all three done: tray over the bus, D-Bus notifications, autostart desktop file |
 | 14 | Update check + brew channel | done: semver compare, channel detect, brew cask upgrade |
 | 14b | IDE config writer (Continue, Zed, Open Design) | done |
-| 15 | Delete the Flutter tree, retarget README/CI | not started |
+| 15 | Delete the Flutter tree, retarget README/CI | done: 121 tracked files, 0 Dart files |
 
 The Search page was the one place a straight port was impossible: Flutter embedded
 a webview. It is now native, over the same span snapshot as the trace table, so no
