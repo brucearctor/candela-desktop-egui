@@ -13,7 +13,7 @@ use gpui_kit::*;
 
 use crate::ui::catalog_store::CatalogStore;
 use crate::ui::pages::{
-    catalog, dashboard, diagnostics, models, onboarding, settings, today, traces,
+    catalog, dashboard, diagnostics, models, onboarding, search, settings, today, traces,
 };
 use crate::ui::process_store::ProcessStore;
 use crate::ui::store::DashboardStore;
@@ -134,6 +134,30 @@ pub struct Shell {
 }
 
 impl Shell {
+    /// The page named by `--page <name>`, when one was given.
+    ///
+    /// Screenshots and manual checks need to land on a specific page without a
+    /// human clicking; the shortcut path cannot be driven from a script that has
+    /// no pointer.
+    fn page_from_args() -> Option<Page> {
+        let mut args = std::env::args().skip(1);
+
+        while let Some(arg) = args.next() {
+            let value = match arg.strip_prefix("--page=") {
+                Some(value) => value.to_owned(),
+                None if arg == "--page" => args.next()?,
+                None => continue,
+            };
+
+            let wanted = value.to_lowercase();
+            return Page::ALL
+                .into_iter()
+                .find(|page| page.label().to_lowercase() == wanted);
+        }
+
+        None
+    }
+
     /// The application shell: reads config, points at the local proxy, and
     /// starts polling.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -172,6 +196,9 @@ impl Shell {
 
         let diagnostics_page = cx.new(diagnostics::DiagnosticsPage::new);
 
+        let search_store = store.clone();
+        let search_page = cx.new(|cx| search::SearchPage::new(search_store, window, cx));
+
         let needs_onboarding = !store.read(cx).config().exists();
         let shell = cx.entity().downgrade();
         let onboarding_store = store.clone();
@@ -196,7 +223,7 @@ impl Shell {
         });
 
         Self {
-            page: Page::Today,
+            page: Self::page_from_args().unwrap_or(Page::Today),
             store,
             needs_onboarding,
             onboarding_page,
@@ -205,6 +232,7 @@ impl Shell {
                 traces,
                 catalog,
                 models,
+                search: search_page,
                 settings: settings_page,
                 diagnostics: diagnostics_page,
             },
@@ -327,6 +355,7 @@ pub struct Pages {
     pub traces: Entity<traces::TracesPage>,
     pub catalog: Entity<catalog::CatalogPage>,
     pub models: Entity<models::ModelsPage>,
+    pub search: Entity<search::SearchPage>,
     pub settings: Entity<settings::SettingsPage>,
     pub diagnostics: Entity<diagnostics::DiagnosticsPage>,
 }
@@ -338,20 +367,9 @@ fn content(page: Page, store: &Entity<DashboardStore>, pages: &Pages, cx: &App) 
         Page::Traces => pages.traces.clone().into_any_element(),
         Page::Catalog => pages.catalog.clone().into_any_element(),
         Page::Models => pages.models.clone().into_any_element(),
+        Page::Search => pages.search.clone().into_any_element(),
         Page::Settings => pages.settings.clone().into_any_element(),
         Page::Diagnostics => pages.diagnostics.clone().into_any_element(),
-        _ => v_flex()
-            .flex_1()
-            .w_full()
-            .items_center()
-            .justify_center()
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .child("This page has not been ported yet."),
-            )
-            .into_any_element(),
     }
 }
 

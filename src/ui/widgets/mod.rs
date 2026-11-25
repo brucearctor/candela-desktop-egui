@@ -5,6 +5,7 @@
 //! four decimals" lands on both pages at once.
 
 pub mod local_services;
+pub mod span_detail;
 
 use gpui_kit::component::chart::AreaChart;
 use gpui_kit::component::progress::Progress;
