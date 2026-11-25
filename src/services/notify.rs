@@ -1,8 +1,10 @@
 //! Desktop notifications.
 //!
-//! Freedesktop notifications go out over D-Bus (`org.freedesktop.Notifications`),
-//! which needs no GTK, no main-thread affinity and no app loop. That matters here
-//! because GPUI owns the main thread and a GTK tray integration would fight it.
+//! On Linux these go out over D-Bus (`org.freedesktop.Notifications`), which needs
+//! no GTK, no main-thread affinity and no app loop. That matters here because GPUI
+//! owns the main thread and a GTK integration would fight it. On macOS
+//! `notify-rust` uses the native notification centre instead, so this module has no
+//! platform branch of its own.
 //!
 //! The trait exists so the alert path can be tested without a notification daemon
 //! and so a platform without D-Bus degrades to a log line instead of a panic.

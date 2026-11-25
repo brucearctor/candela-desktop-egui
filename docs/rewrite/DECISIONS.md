@@ -248,3 +248,42 @@ Consequence: `services/auth.rs` and `domain/auth.rs` were deleted. They read ADC
 files and refreshed access tokens directly, which the proxy now owns end to end.
 Twenty-one tests over code nothing calls is cruft, not coverage. Diagnostics still
 reports ADC state, using its own small parse.
+
+## D21 — A tray app stays alive when its window closes, and there is one of it
+
+GPUI's Linux default quits when the last window closes, which is wrong for an app
+whose whole point is a tray icon: the icon would outlive nothing. `QuitMode::Explicit`
+keeps the process, and only the tray's Quit calls `cx.quit()`. When there is no tray
+(no session bus, or macOS) the default is left in place, so a window close cannot
+strand an invisible process.
+
+The tray and instance polls are spawned from the application, not from the window.
+The first version spawned them from `Shell`, which was a real bug: a task spawned
+from the shell dies with its window, so the tray click that was supposed to reopen
+the window could never arrive.
+
+One instance per machine is a Unix socket in the runtime directory, not a lock
+file. A `flock` tells you someone holds the lock but gives no way to say "show
+yourself"; the socket is the lock and the channel. A stale socket from a crash is
+detected by *asking* rather than by connecting, because a bound socket with no
+listener still accepts, and it is replaced, so a crash cannot make the app
+unlaunchable.
+
+`--tray-only` exists so a login start does not pop a window, and so the
+closed-window state is reachable in a test without a compositor that can deliver a
+close.
+
+## D22 — Start at login on macOS is a LaunchAgent file
+
+The Flutter app used macOS's login-item machinery. The Rust app writes the plist
+launchd reads from `~/Library/LaunchAgents` instead: `RunAtLoad`, `--tray-only`, and
+no `KeepAlive`, so quitting from the tray stays quit.
+
+The alternative was `SMAppService`, the modern Apple API, which needs a bundled,
+signed `.app` to register anything. Since packaging is still the open item, the
+file-based agent is the version that works today and is not tied to a bundle id
+that does not exist yet.
+
+It also happens to be testable here: the rendering and the read-back are plain
+files, and `Paths` takes the platform as an argument, so the macOS path is asserted
+from Linux. Only the `launchctl` hand-off remains unobserved, because it needs a Mac.

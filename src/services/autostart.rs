@@ -1,7 +1,8 @@
-//! Starting the app at login, through the autostart directory.
+//! Starting the app at login.
 //!
-//! Linux desktops read `$XDG_CONFIG_HOME/autostart/*.desktop` at session start. No
-//! login item API, no systemd unit: one file, written and removed.
+//! Linux desktops read `$XDG_CONFIG_HOME/autostart/*.desktop` at session start.
+//! macOS reads a launchd property list from `~/Library/LaunchAgents`. Neither
+//! needs a login-item framework: one file, written and removed.
 //!
 //! The file is only ever touched when it is ours. Someone may have put a file at
 //! our name, and overwriting or deleting that would be destroying a user's
@@ -61,19 +62,50 @@ pub fn autostart_dir(paths: &Paths) -> Result<PathBuf, AutostartError> {
 }
 
 pub fn entry_path(paths: &Paths) -> Result<PathBuf, AutostartError> {
-    // macOS and Windows have their own login-item APIs. Saying so beats writing a
-    // freedesktop file no desktop there reads.
     match paths.platform() {
-        crate::services::paths::Platform::Linux => {}
-        crate::services::paths::Platform::MacOs => {
-            return Err(AutostartError::Unsupported("macOS"));
+        crate::services::paths::Platform::Linux => {
+            Ok(autostart_dir(paths)?.join(autostart::FILE_NAME))
         }
-        crate::services::paths::Platform::Windows => {
-            return Err(AutostartError::Unsupported("Windows"));
-        }
+        crate::services::paths::Platform::MacOs => Ok(paths
+            .home_dir()
+            .map_err(AutostartError::Paths)?
+            .join("Library/LaunchAgents")
+            .join(autostart::launch_agent_name())),
+        // Windows has its own login-item API. Saying so beats writing a
+        // freedesktop file no desktop there reads.
+        crate::services::paths::Platform::Windows => Err(AutostartError::Unsupported("Windows")),
     }
+}
 
-    Ok(autostart_dir(paths)?.join(autostart::FILE_NAME))
+/// Whether a file at our path was written by this app, for the platform it is on.
+fn is_ours(paths: &Paths, contents: &str) -> bool {
+    match paths.platform() {
+        crate::services::paths::Platform::Linux => autostart::is_ours(contents),
+        crate::services::paths::Platform::MacOs => autostart::launch_agent_is_ours(contents),
+        crate::services::paths::Platform::Windows => false,
+    }
+}
+
+/// Renders the login entry this platform reads.
+fn render(paths: &Paths, executable: &str) -> String {
+    match paths.platform() {
+        crate::services::paths::Platform::MacOs => {
+            autostart::launch_agent(executable, autostart::LAUNCH_AGENT_LABEL)
+        }
+        _ => autostart::desktop_entry(executable, "Candela"),
+    }
+}
+
+/// The command the entry would run, for the settings page.
+fn command_in(paths: &Paths, contents: &str) -> Option<String> {
+    match paths.platform() {
+        crate::services::paths::Platform::MacOs => {
+            autostart::launch_agent_program(contents)
+                // `launch_agent` always writes this argument; show what launches.
+                .map(|program| format!("{program} --tray-only"))
+        }
+        _ => autostart::exec_target(contents),
+    }
 }
 
 /// What the settings page shows.
@@ -83,7 +115,7 @@ pub fn state(paths: &Paths) -> AutostartState {
     };
 
     match std::fs::read_to_string(&path) {
-        Ok(contents) if autostart::is_ours(&contents) => AutostartState::Enabled,
+        Ok(contents) if is_ours(paths, &contents) => AutostartState::Enabled,
         Ok(_) => AutostartState::Foreign,
         Err(_) => AutostartState::Absent,
     }
@@ -93,7 +125,7 @@ pub fn state(paths: &Paths) -> AutostartState {
 pub fn configured_exec(paths: &Paths) -> Option<String> {
     let path = entry_path(paths).ok()?;
     let contents = std::fs::read_to_string(path).ok()?;
-    autostart::exec_target(&contents)
+    command_in(paths, &contents)
 }
 
 /// Writes the entry, pointing at this binary.
@@ -103,7 +135,7 @@ pub fn enable(paths: &Paths) -> Result<PathBuf, AutostartError> {
     let path = entry_path(paths)?;
 
     if let Ok(contents) = std::fs::read_to_string(&path)
-        && !autostart::is_ours(&contents)
+        && !is_ours(paths, &contents)
     {
         return Err(AutostartError::Foreign(path));
     }
@@ -118,11 +150,9 @@ pub fn enable(paths: &Paths) -> Result<PathBuf, AutostartError> {
         })?;
     }
 
-    std::fs::write(&path, autostart::desktop_entry(&executable, "Candela")).map_err(|error| {
-        AutostartError::Io {
-            path: path.clone(),
-            message: error.to_string(),
-        }
+    std::fs::write(&path, render(paths, &executable)).map_err(|error| AutostartError::Io {
+        path: path.clone(),
+        message: error.to_string(),
     })?;
 
     Ok(path)
@@ -136,7 +166,7 @@ pub fn disable(paths: &Paths) -> Result<bool, AutostartError> {
         return Ok(false);
     };
 
-    if !autostart::is_ours(&contents) {
+    if !is_ours(paths, &contents) {
         return Err(AutostartError::Foreign(path));
     }
 
@@ -299,5 +329,75 @@ mod tests {
         let paths = Paths::new(Vec::new(), Platform::Linux);
         assert!(matches!(entry_path(&paths), Err(AutostartError::Paths(_))));
         assert_eq!(state(&paths), AutostartState::Absent);
+    }
+
+    fn mac_paths_for(home: &Path) -> Paths {
+        Paths::new(
+            [("HOME".to_owned(), home.display().to_string())],
+            Platform::MacOs,
+        )
+    }
+
+    #[test]
+    fn macos_writes_a_launch_agent_that_starts_hidden() {
+        let home = temp_home("macos-enable");
+        let paths = mac_paths_for(&home);
+
+        let path = enable(&paths).unwrap();
+        assert_eq!(
+            path,
+            home.join("Library/LaunchAgents/com.candelahq.candela-desktop.plist"),
+            "launchd only reads LaunchAgents from the home directory"
+        );
+        assert_eq!(state(&paths), AutostartState::Enabled);
+
+        let plist = std::fs::read_to_string(&path).unwrap();
+        assert!(plist.contains("<key>RunAtLoad</key>"));
+        assert!(plist.contains("<true/>"));
+        assert!(plist.contains("<string>--tray-only</string>"));
+        assert!(!plist.contains("<key>KeepAlive</key>"));
+
+        let expected = std::env::current_exe().unwrap().display().to_string();
+        assert_eq!(
+            configured_exec(&paths),
+            Some(format!("{expected} --tray-only"))
+        );
+
+        assert!(disable(&paths).unwrap());
+        assert_eq!(state(&paths), AutostartState::Absent);
+    }
+
+    #[test]
+    fn macos_leaves_a_foreign_launch_agent_alone() {
+        let home = temp_home("macos-foreign");
+        let paths = mac_paths_for(&home);
+        let path = entry_path(&paths).unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+
+        let foreign = "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict>\
+                       <key>Label</key><string>com.example.other</string></dict></plist>";
+        std::fs::write(&path, foreign).unwrap();
+
+        assert_eq!(state(&paths), AutostartState::Foreign);
+        assert!(matches!(
+            enable(&paths).unwrap_err(),
+            AutostartError::Foreign(_)
+        ));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), foreign);
+        assert!(matches!(
+            disable(&paths).unwrap_err(),
+            AutostartError::Foreign(_)
+        ));
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn macos_does_not_use_the_freedesktop_autostart_directory() {
+        let home = temp_home("macos-path");
+        let paths = mac_paths_for(&home);
+
+        let path = entry_path(&paths).unwrap();
+        assert!(!path.starts_with(home.join(".config")));
+        assert!(path.starts_with(home.join("Library/LaunchAgents")));
     }
 }

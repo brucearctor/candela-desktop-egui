@@ -13,12 +13,15 @@ deleted; the old implementation remains in git history at `e93a8b4`.
 - Eight pages: Today, Diagnostics, Dashboard, Traces, Search, Models, Catalog, Settings
 - Config read and written in place, comments preserved
 - Local proxy endpoint for spans, Connect/protobuf for the team backend (budget, usage, spans)
-- ADC credentials and OAuth2 token refresh without a `gcloud` subprocess
+- Team requests go through the local proxy, which injects the IAP and user tokens itself
 - First-run wizard that writes a config it can read back
 - Local runtime management: start, stop, logs, health polling
+- One instance per machine; a second launch raises the running app
+- Closing the window leaves the app in the tray instead of quitting
 - Tray icon (StatusNotifierItem) with Show and Quit
-- 80% and 100% budget notifications over D-Bus
-- Start at login through the freedesktop autostart directory
+- 80% and 100% budget notifications (D-Bus on Linux, native on macOS)
+- Start at login, hidden, through the freedesktop autostart directory on Linux and a
+  LaunchAgent on macOS
 - IDE integration for Continue, Zed and Open Design, merged into the user's JSON
 - Update check against the releases feed, with a `brew upgrade --cask` path
 
@@ -27,6 +30,10 @@ deleted; the old implementation remains in git history at `e93a8b4`.
 - macOS packaging: the signed `.dmg` and Homebrew cask the Flutter pipeline
   produced need Rust equivalents (bundling, signing, notarisation) before the cask
   can point at a release again.
+- The macOS tray icon. The tray is StatusNotifierItem over D-Bus, which only Linux
+  panels read; without one the app quits when its window closes, as it should.
+  Implementing and verifying the macOS item needs a Mac.
+
 
 ---
 

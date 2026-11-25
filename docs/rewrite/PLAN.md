@@ -35,7 +35,7 @@ harness:
 | Domain types + aggregation | ~1.2k | ~1.5k | low |
 | Config read/write (YAML, comment-preserving) | ~1.0k | ~1.2k | medium |
 | RPC client (Connect + proto) | ~0.4k + 62k generated | ~0.6k + generated | medium |
-| Auth (ADC, ID token) | ~0.5k | ~0.6k | medium |
+| Auth (delegated to the local proxy) | ~0.5k | 0 | none |
 | Process manager (spawn, health, logs) | ~0.7k | ~0.9k | medium |
 | UI: shell, theme, 8 pages, 13 widgets | ~12k | ~13k | high (volume) |
 | Tray, notifications, brew, updater | ~1.0k | ~1.4k | high (platform APIs) |
@@ -98,9 +98,9 @@ Each phase ends in a commit and a runnable binary.
 | 8b | Search page | done, native over the span snapshot (no webview) |
 | 9 | Settings page | done; team mode fields still edited in the file |
 | 10 | Diagnostics page | local checks done; team auth exchange pending |
-| 11 | Auth + onboarding | done: ADC read, token refresh, 3-step wizard writing config |
+| 11 | Auth + onboarding | done: the local proxy owns auth; 3-step wizard writes config |
 | 12 | Process manager + local services | done: detect, start, stop, logs, health polling |
-| 13 | Tray, notifications, launch-at-login | all three done: tray over the bus, D-Bus notifications, autostart desktop file |
+| 13 | Tray, notifications, launch-at-login | done: tray over the bus, D-Bus notifications, autostart desktop file, macOS LaunchAgent, close-to-tray, single instance |
 | 14 | Update check + brew channel | done: semver compare, channel detect, brew cask upgrade |
 | 14b | IDE config writer (Continue, Zed, Open Design) | done |
 | 15 | Delete the Flutter tree, retarget README/CI | done: 121 tracked files, 0 Dart files |
@@ -116,8 +116,9 @@ Each row above is a commit. `git log --oneline` on `main` is the trail.
 - The local endpoint returns at most 200 spans covering the last seven days. A
   30-day view is a sample. Fixing it needs a server-side range/pagination
   parameter; until then the UI says so.
-- Team mode (Connect over protobuf, budget and grants) is not ported yet. The
-  Today page says so rather than drawing an empty budget bar.
+- Team mode is ported, but it has only been exercised against the local fake
+  endpoint. Its path goes through the CLI's proxy, so a real team config is the
+  one thing this machine cannot fake.
 - Nothing polls for window visibility yet, so a hidden window still ticks. The
   domain state machine already models it (`Dashboard::set_visible`).
 
@@ -125,7 +126,19 @@ Each row above is a commit. `git log --oneline` on `main` is the trail.
 
 Linux is the platform this machine can verify, and it is where the rewrite is
 developed. macOS stays a first-class target because the released app is a brew
-cask; platform-specific services (tray, notifications, launch-at-login, brew)
-sit behind a `platform` service trait with a Linux implementation first and a
-macOS implementation behind `#[cfg(target_os = "macos")]`. Windows is out of
-scope until the parity predicate holds on the first two.
+cask.
+
+- Start at login is written for both: a freedesktop `.desktop` file on Linux and a
+  launchd property list in `~/Library/LaunchAgents` on macOS. Both render into
+  plain files, so both are asserted from this Linux box by passing a macOS
+  `Platform` to `Paths`; only the `launchctl` hand-off needs a Mac to observe.
+- Notifications go through `notify-rust`, which already selects D-Bus on Linux and
+  the native notification centre on macOS.
+- The tray is the one service still Linux-only. It is StatusNotifierItem over
+  D-Bus, which no macOS panel reads. Without a tray the app keeps GPUI's default
+  quit-on-last-window-closed so it can never end up invisible and unreachable;
+  implementing and verifying the macOS status item needs a Mac, and is tracked
+  with the signed `.dmg` in the packaging work.
+
+Windows is out of scope until the parity predicate holds on the first two.
+
