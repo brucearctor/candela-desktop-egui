@@ -8,6 +8,7 @@ pub mod dashboard;
 pub mod diagnostics;
 pub mod format;
 pub mod model_usage;
+pub mod process;
 pub mod series;
 pub mod traces;
 pub mod usage;

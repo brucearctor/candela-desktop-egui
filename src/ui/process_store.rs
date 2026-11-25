@@ -1,0 +1,390 @@
+//! Process state: what is running, what it says, and the buttons that change it.
+//!
+//! Starting and stopping happen off the UI thread; health probes do too. A row
+//! only changes state after the observation that justifies it, so the card can
+//! never claim RUNNING for a process that already exited.
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use gpui_kit::*;
+
+use crate::domain::process::{ManagedProcess, ProcessState, RuntimeKind, for_config};
+use crate::services::paths::Paths;
+use crate::services::process::{self, Spawned};
+
+/// How often running rows are re-probed.
+const POLL_INTERVAL: Duration = Duration::from_secs(3);
+
+struct Row {
+    process: ManagedProcess,
+    spawned: Option<Spawned>,
+}
+
+pub struct ProcessStore {
+    paths: Paths,
+    rows: Vec<Row>,
+    /// Show the log panel for this row.
+    expanded_log: Option<RuntimeKind>,
+    polling: bool,
+}
+
+impl ProcessStore {
+    pub fn new(providers: Vec<String>, proxy_port: u16, lm_studio_port: u16) -> Self {
+        let rows = for_config(&providers, proxy_port, lm_studio_port)
+            .into_iter()
+            .map(|process| Row {
+                process,
+                spawned: None,
+            })
+            .collect();
+
+        Self {
+            paths: Paths::from_env(),
+            rows,
+            expanded_log: None,
+            polling: false,
+        }
+    }
+
+    /// A store already reporting a state, for tests and screenshots.
+    pub fn seeded(rows: Vec<ManagedProcess>) -> Self {
+        Self {
+            paths: Paths::from_env(),
+            rows: rows
+                .into_iter()
+                .map(|process| Row {
+                    process,
+                    spawned: None,
+                })
+                .collect(),
+            expanded_log: None,
+            polling: false,
+        }
+    }
+
+    pub fn rows(&self) -> Vec<&ManagedProcess> {
+        self.rows.iter().map(|row| &row.process).collect()
+    }
+
+    pub fn row(&self, kind: RuntimeKind) -> Option<&ManagedProcess> {
+        self.rows
+            .iter()
+            .find(|row| row.process.kind == kind)
+            .map(|row| &row.process)
+    }
+
+    /// True when this app started the process and can therefore stop it.
+    ///
+    /// A runtime someone else started is detected and reported, never killed: the
+    /// app did not create it and does not know what else depends on it.
+    pub fn owns(&self, kind: RuntimeKind) -> bool {
+        self.rows
+            .iter()
+            .any(|row| row.process.kind == kind && row.spawned.is_some())
+    }
+
+    pub fn expanded_log(&self) -> Option<RuntimeKind> {
+        self.expanded_log
+    }
+
+    pub fn toggle_log(&mut self, kind: RuntimeKind, cx: &mut Context<Self>) {
+        self.expanded_log = if self.expanded_log == Some(kind) {
+            None
+        } else {
+            Some(kind)
+        };
+        cx.notify();
+    }
+
+    /// Finds what is already running and what is merely installed.
+    pub fn detect(&mut self, cx: &mut Context<Self>) {
+        let probes: Vec<(RuntimeKind, u16)> = self
+            .rows
+            .iter()
+            .filter(|row| row.spawned.is_none())
+            .map(|row| (row.process.kind, row.process.port))
+            .collect();
+
+        let paths = self.paths.clone();
+        let task = cx.background_executor().spawn(async move {
+            probes
+                .into_iter()
+                .map(|(kind, port)| {
+                    let healthy = process::is_healthy(&kind.health_url(port));
+                    let installed = process::is_installed(kind, &paths);
+                    (kind, healthy, installed)
+                })
+                .collect::<Vec<_>>()
+        });
+
+        cx.spawn(async move |this, cx| {
+            let results = task.await;
+            this.update(cx, |this, cx| {
+                for (kind, healthy, installed) in results {
+                    let Some(row) = this.rows.iter_mut().find(|row| row.process.kind == kind)
+                    else {
+                        continue;
+                    };
+
+                    row.process.state = if healthy {
+                        ProcessState::Running
+                    } else if installed {
+                        ProcessState::Stopped
+                    } else {
+                        ProcessState::NotInstalled
+                    };
+                    // A detected process was started by someone else: it has no
+                    // uptime and no pid we own.
+                    row.process.pid = None;
+                    row.process.started_at = None;
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Re-probes every row we own, and notices exits.
+    pub fn tick(&mut self, cx: &mut Context<Self>) {
+        if self.polling {
+            return;
+        }
+        self.polling = true;
+
+        // `try_wait` is non-blocking, so an exit is noticed here rather than in
+        // the background task that cannot borrow the child.
+        let mut exited: Vec<RuntimeKind> = Vec::new();
+        let mut probes: Vec<(RuntimeKind, u16)> = Vec::new();
+
+        for row in &mut self.rows {
+            if let Some(spawned) = &mut row.spawned
+                && matches!(spawned.child.try_wait(), Ok(Some(_)))
+            {
+                for line in spawned.drain_log() {
+                    row.process.push_log(line);
+                }
+                exited.push(row.process.kind);
+                continue;
+            }
+
+            if row.spawned.is_some() || row.process.state == ProcessState::Running {
+                probes.push((row.process.kind, row.process.port));
+            }
+        }
+
+        for kind in exited {
+            if let Some(row) = self.rows.iter_mut().find(|row| row.process.kind == kind) {
+                row.spawned = None;
+                row.process.state = ProcessState::Stopped;
+                row.process.pid = None;
+                row.process.started_at = None;
+                row.process
+                    .push_log("process exited on its own; see the log above");
+            }
+        }
+
+        if probes.is_empty() {
+            self.polling = false;
+            cx.notify();
+            return;
+        }
+
+        let task = cx.background_executor().spawn(async move {
+            probes
+                .into_iter()
+                .map(|(kind, port)| (kind, process::is_healthy(&kind.health_url(port))))
+                .collect::<Vec<_>>()
+        });
+
+        cx.spawn(async move |this, cx| {
+            let results: HashMap<RuntimeKind, bool> = task.await.into_iter().collect();
+            this.update(cx, |this, cx| {
+                this.polling = false;
+                for row in &mut this.rows {
+                    if let Some(healthy) = results.get(&row.process.kind) {
+                        row.process.state = if *healthy {
+                            ProcessState::Running
+                        } else if row.spawned.is_some() {
+                            // We own it and it is not answering yet: still coming up.
+                            row.process.state = ProcessState::Starting;
+                            continue;
+                        } else {
+                            ProcessState::Stopped
+                        };
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Starts a runtime and, on success, records the pid and the start time.
+    pub fn start(&mut self, kind: RuntimeKind, cx: &mut Context<Self>) {
+        let Some(row) = self.rows.iter_mut().find(|row| row.process.kind == kind) else {
+            return;
+        };
+        if row.spawned.is_some() || row.process.state == ProcessState::Running {
+            return;
+        }
+
+        row.process.state = ProcessState::Starting;
+        row.process.error = None;
+        let port = row.process.port;
+        cx.notify();
+
+        let paths = self.paths.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { process::spawn(kind, port, &paths) });
+
+        cx.spawn(async move |this, cx| {
+            let outcome = task.await;
+            this.update(cx, |this, cx| {
+                let Some(row) = this.rows.iter_mut().find(|row| row.process.kind == kind) else {
+                    return;
+                };
+
+                match outcome {
+                    Ok(spawned) => {
+                        row.process.state = ProcessState::Running;
+                        row.process.pid = spawned.pid();
+                        row.process.started_at = Some(jiff::Timestamp::now());
+                        row.process
+                            .push_log(format!("started {} on port {port}", kind.display_name()));
+                        row.spawned = Some(spawned);
+                    }
+                    Err(error) => {
+                        row.process.state = match error {
+                            process::SpawnError::NotFound(_) => ProcessState::NotInstalled,
+                            _ => ProcessState::Error,
+                        };
+                        row.process.error = Some(error.to_string());
+                        row.process.push_log(error.to_string());
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub fn stop(&mut self, kind: RuntimeKind, cx: &mut Context<Self>) {
+        let Some(row) = self.rows.iter_mut().find(|row| row.process.kind == kind) else {
+            return;
+        };
+        let Some(mut spawned) = row.spawned.take() else {
+            // A process we did not start cannot be stopped by us.
+            row.process.state = ProcessState::Stopped;
+            cx.notify();
+            return;
+        };
+
+        row.process.state = ProcessState::Stopping;
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            // SIGTERM, then SIGKILL after a grace period. Blocking for up to 3s,
+            // which is why it is not on the UI thread.
+            let outcome = cx
+                .background_executor()
+                .spawn(async move { process::stop(&mut spawned) })
+                .await;
+
+            this.update(cx, |this, cx| {
+                if let Some(row) = this.rows.iter_mut().find(|row| row.process.kind == kind) {
+                    match outcome {
+                        Ok(()) => {
+                            row.process.state = ProcessState::Stopped;
+                            row.process.pid = None;
+                            row.process.started_at = None;
+                            row.process
+                                .push_log(format!("stopped {}", kind.display_name()));
+                        }
+                        Err(error) => {
+                            row.process.state = ProcessState::Error;
+                            row.process.error = Some(error.clone());
+                            row.process.push_log(format!("stop failed: {error}"));
+                        }
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub fn restart(&mut self, kind: RuntimeKind, cx: &mut Context<Self>) {
+        self.stop(kind, cx);
+        // The stop completes off-thread; the caller can press Start, which the
+        // store accepts once the row is back to STOPPED.
+    }
+
+    /// Polls until the store is dropped.
+    pub fn start_polling(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(POLL_INTERVAL).await;
+
+                let alive = this
+                    .update(cx, |this, cx| {
+                        this.tick(cx);
+                        true
+                    })
+                    .is_ok();
+
+                if !alive {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Explicit imports: this module globs `gpui_kit::*`, so `use super::*` would
+    // shadow the builtin `#[test]` attribute.
+    use super::ProcessStore;
+    use crate::domain::process::{ManagedProcess, ProcessState, RuntimeKind};
+
+    fn row(kind: RuntimeKind, state: ProcessState) -> ManagedProcess {
+        ManagedProcess {
+            state,
+            ..ManagedProcess::new(kind, kind.default_port())
+        }
+    }
+
+    #[test]
+    fn configured_runtimes_become_rows_with_their_ports() {
+        let store = ProcessStore::new(vec!["ollama".to_owned()], 8181, 4321);
+
+        assert_eq!(store.rows().len(), 2);
+        assert_eq!(store.row(RuntimeKind::Ollama).unwrap().port, 11434);
+        assert_eq!(store.row(RuntimeKind::Proxy).unwrap().port, 8181);
+    }
+
+    #[test]
+    fn a_seeded_store_reports_the_state_it_was_given() {
+        let store = ProcessStore::seeded(vec![
+            row(RuntimeKind::Ollama, ProcessState::Running),
+            row(RuntimeKind::Proxy, ProcessState::Stopped),
+        ]);
+
+        assert_eq!(
+            store.row(RuntimeKind::Ollama).unwrap().state,
+            ProcessState::Running
+        );
+        assert_eq!(
+            store.row(RuntimeKind::Proxy).unwrap().state,
+            ProcessState::Stopped
+        );
+        assert_eq!(store.expanded_log(), None);
+    }
+}

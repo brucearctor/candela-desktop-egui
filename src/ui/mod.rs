@@ -2,6 +2,7 @@
 
 pub mod catalog_store;
 pub mod pages;
+pub mod process_store;
 pub mod shell;
 pub mod store;
 pub mod theme;

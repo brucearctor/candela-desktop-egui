@@ -102,3 +102,25 @@ Components paint from `Theme::tokens`, a resolved snapshot, not from
 `Theme::colors`. Setting only `colors` leaves every component in the library's
 default palette while custom `div`s look right. `theme::apply` rebuilds `tokens`
 from `colors` at the end so the two cannot disagree.
+
+## D11 — Only a process this app started can be stopped from here
+
+The proxy or Ollama may already be running because the user started them in a
+terminal. The card detects those, reports them, and offers no Stop button: the
+app did not create the process and does not know what else depends on it. Killing
+it would be a surprise with no undo, and claiming STOPPED while it still runs
+would be a lie the next poll would contradict.
+
+Flutter exposed Stop for detected processes with no handle behind it. This is a
+deliberate deviation.
+
+## D12 — The proxy's health check is the local traces endpoint
+
+Flutter probed `/v1/models`. That answers 404 on a proxy with no models
+configured, so a working proxy reads as stopped. And a proxy serving models while
+its trace endpoint is down would read as healthy while every page in this app
+fails.
+
+The check is `/_local/api/traces?limit=1`: the endpoint the dashboard actually
+depends on. Health here means "the thing this app needs works", not "the process
+is listening".

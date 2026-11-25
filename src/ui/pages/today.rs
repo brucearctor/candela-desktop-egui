@@ -21,7 +21,11 @@ use crate::ui::store::DashboardStore;
 use crate::ui::theme;
 use crate::ui::widgets;
 
-pub fn render(store: &Entity<DashboardStore>, cx: &App) -> AnyElement {
+pub fn render(
+    store: &Entity<DashboardStore>,
+    processes: &Entity<crate::ui::process_store::ProcessStore>,
+    cx: &App,
+) -> AnyElement {
     let dashboard = store.read(cx).dashboard().clone();
     let team = store.read(cx).is_team_mode();
 
@@ -41,7 +45,7 @@ pub fn render(store: &Entity<DashboardStore>, cx: &App) -> AnyElement {
                 .gap_4()
                 .p_6()
                 .overflow_y_scrollbar()
-                .child(body(store, &dashboard, cx)),
+                .child(body(store, processes, &dashboard, cx)),
         )
         .into_any_element()
 }
@@ -110,7 +114,12 @@ fn controls(
     row.into_any_element()
 }
 
-fn body(store: &Entity<DashboardStore>, dashboard: &Dashboard, cx: &App) -> AnyElement {
+fn body(
+    store: &Entity<DashboardStore>,
+    processes: &Entity<crate::ui::process_store::ProcessStore>,
+    dashboard: &Dashboard,
+    cx: &App,
+) -> AnyElement {
     if dashboard.is_initial_load() {
         return v_flex()
             .flex_1()
@@ -160,6 +169,11 @@ fn body(store: &Entity<DashboardStore>, dashboard: &Dashboard, cx: &App) -> AnyE
         .child(budget_detail(&data, cx))
         .when(!models.is_empty(), |this| {
             this.child(widgets::model_table(&models, cx))
+        })
+        .when(!data.team_mode, |this| {
+            // Solo mode is the mode where the app manages the runtimes, so the
+            // card lives here and not on the team pages.
+            this.child(widgets::local_services::local_services(processes, cx))
         })
         .child(local_window_note(&data, cx))
         .into_any_element()

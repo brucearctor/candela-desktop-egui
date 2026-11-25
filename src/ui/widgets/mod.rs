@@ -4,6 +4,8 @@
 //! and empty states. Keeping one copy means a fix to "sub-dollar spend shows
 //! four decimals" lands on both pages at once.
 
+pub mod local_services;
+
 use gpui_kit::component::chart::AreaChart;
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};

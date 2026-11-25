@@ -13,6 +13,7 @@ use gpui_kit::*;
 
 use crate::ui::catalog_store::CatalogStore;
 use crate::ui::pages::{catalog, dashboard, diagnostics, models, settings, today, traces};
+use crate::ui::process_store::ProcessStore;
 use crate::ui::store::DashboardStore;
 use crate::ui::theme;
 
@@ -166,10 +167,20 @@ impl Shell {
 
         let diagnostics_page = cx.new(diagnostics::DiagnosticsPage::new);
 
+        let config = store.read(cx).config().config.clone();
+        let providers: Vec<String> = config.providers.iter().map(|p| p.name.clone()).collect();
+        let processes =
+            cx.new(|_| ProcessStore::new(providers, config.port, config.lm_studio_port));
+        processes.update(cx, |store, cx| {
+            store.detect(cx);
+            store.start_polling(cx);
+        });
+
         Self {
             page: Page::Today,
             store,
             pages: Pages {
+                processes,
                 traces,
                 catalog,
                 models,
@@ -241,6 +252,11 @@ impl Shell {
         &self.pages.traces
     }
 
+    /// The local process table, so a test can assert what it reports.
+    pub fn processes_entity(&self) -> &Entity<ProcessStore> {
+        &self.pages.processes
+    }
+
     fn page_body(&self, cx: &mut Context<Self>) -> AnyElement {
         v_flex()
             .flex_1()
@@ -258,6 +274,7 @@ impl Shell {
 /// The long-lived page entities. One Arc each, created once so a repaint never
 /// loses a filter, a scroll position or a fetch.
 pub struct Pages {
+    pub processes: Entity<ProcessStore>,
     pub traces: Entity<traces::TracesPage>,
     pub catalog: Entity<catalog::CatalogPage>,
     pub models: Entity<models::ModelsPage>,
@@ -267,7 +284,7 @@ pub struct Pages {
 
 fn content(page: Page, store: &Entity<DashboardStore>, pages: &Pages, cx: &App) -> AnyElement {
     match page {
-        Page::Today => today::render(store, cx),
+        Page::Today => today::render(store, &pages.processes, cx),
         Page::Dashboard => dashboard::render(store, cx),
         Page::Traces => pages.traces.clone().into_any_element(),
         Page::Catalog => pages.catalog.clone().into_any_element(),

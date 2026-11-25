@@ -6,4 +6,5 @@ pub mod config_edit;
 pub mod diagnostics;
 pub mod local_api;
 pub mod paths;
+pub mod process;
 pub mod rpc;
