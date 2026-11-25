@@ -5,6 +5,7 @@ pub mod catalog;
 pub mod comparison;
 pub mod config;
 pub mod dashboard;
+pub mod diagnostics;
 pub mod format;
 pub mod model_usage;
 pub mod series;

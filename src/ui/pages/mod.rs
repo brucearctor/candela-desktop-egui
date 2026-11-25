@@ -2,6 +2,7 @@
 
 pub mod catalog;
 pub mod dashboard;
+pub mod diagnostics;
 pub mod models;
 pub mod settings;
 pub mod today;

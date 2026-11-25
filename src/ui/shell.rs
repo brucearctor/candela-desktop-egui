@@ -12,7 +12,7 @@ use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::ui::catalog_store::CatalogStore;
-use crate::ui::pages::{catalog, dashboard, models, settings, today, traces};
+use crate::ui::pages::{catalog, dashboard, diagnostics, models, settings, today, traces};
 use crate::ui::store::DashboardStore;
 use crate::ui::theme;
 
@@ -118,10 +118,7 @@ impl Page {
 pub struct Shell {
     page: Page,
     store: Entity<DashboardStore>,
-    traces: Entity<traces::TracesPage>,
-    catalog: Entity<catalog::CatalogPage>,
-    models: Entity<models::ModelsPage>,
-    settings: Entity<settings::SettingsPage>,
+    pages: Pages,
     collapsed: bool,
     /// The shell holds focus so page shortcuts still fire after a click on
     /// empty chrome. Without a focused element GPUI has nowhere to dispatch a
@@ -167,13 +164,18 @@ impl Shell {
         let settings_store = store.clone();
         let settings_page = cx.new(|cx| settings::SettingsPage::new(settings_store, window, cx));
 
+        let diagnostics_page = cx.new(diagnostics::DiagnosticsPage::new);
+
         Self {
             page: Page::Today,
             store,
-            traces,
-            catalog,
-            models,
-            settings: settings_page,
+            pages: Pages {
+                traces,
+                catalog,
+                models,
+                settings: settings_page,
+                diagnostics: diagnostics_page,
+            },
             collapsed: false,
             focus: cx.focus_handle(),
             focused_once: false,
@@ -236,7 +238,7 @@ impl Shell {
 
     /// The traces page entity, so a test can assert its state directly.
     pub fn traces_entity(&self) -> &Entity<traces::TracesPage> {
-        &self.traces
+        &self.pages.traces
     }
 
     fn page_body(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -246,37 +248,32 @@ impl Shell {
             .min_w_0()
             .overflow_hidden()
             .bg(cx.theme().background)
-            .child(content(
-                self.page,
-                &self.store,
-                &self.traces,
-                &self.catalog,
-                &self.models,
-                &self.settings,
-                cx,
-            ))
+            .child(content(self.page, &self.store, &self.pages, cx))
             .into_any_element()
     }
 }
 
 /// The selected page's body. Each port moves a match arm from the placeholder
 /// to a real view.
-fn content(
-    page: Page,
-    store: &Entity<DashboardStore>,
-    traces: &Entity<traces::TracesPage>,
-    catalog: &Entity<catalog::CatalogPage>,
-    models: &Entity<models::ModelsPage>,
-    settings: &Entity<settings::SettingsPage>,
-    cx: &App,
-) -> AnyElement {
+/// The long-lived page entities. One Arc each, created once so a repaint never
+/// loses a filter, a scroll position or a fetch.
+pub struct Pages {
+    pub traces: Entity<traces::TracesPage>,
+    pub catalog: Entity<catalog::CatalogPage>,
+    pub models: Entity<models::ModelsPage>,
+    pub settings: Entity<settings::SettingsPage>,
+    pub diagnostics: Entity<diagnostics::DiagnosticsPage>,
+}
+
+fn content(page: Page, store: &Entity<DashboardStore>, pages: &Pages, cx: &App) -> AnyElement {
     match page {
         Page::Today => today::render(store, cx),
         Page::Dashboard => dashboard::render(store, cx),
-        Page::Traces => traces.clone().into_any_element(),
-        Page::Catalog => catalog.clone().into_any_element(),
-        Page::Models => models.clone().into_any_element(),
-        Page::Settings => settings.clone().into_any_element(),
+        Page::Traces => pages.traces.clone().into_any_element(),
+        Page::Catalog => pages.catalog.clone().into_any_element(),
+        Page::Models => pages.models.clone().into_any_element(),
+        Page::Settings => pages.settings.clone().into_any_element(),
+        Page::Diagnostics => pages.diagnostics.clone().into_any_element(),
         _ => v_flex()
             .flex_1()
             .w_full()
