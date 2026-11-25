@@ -87,6 +87,7 @@ Each phase ends in a commit and a runnable binary.
 | 6 | Dashboard page | done; team mode reads budget, not yet team spans |
 | 7 | Traces page | done; detail has no prompt/completion because the endpoint has none |
 | 8 | Models + Catalog pages | done; both need a team backend for the catalog |
+| 8b | Search page | done, native over the span snapshot (no webview) |
 | 9 | Settings page | done; team mode fields still edited in the file |
 | 10 | Diagnostics page | local checks done; team auth exchange pending |
 | 11 | Auth + onboarding | done: ADC read, token refresh, 3-step wizard writing config |
@@ -95,10 +96,9 @@ Each phase ends in a commit and a runnable binary.
 | 14 | Update check + brew channel | not started |
 | 15 | Delete the Flutter tree, retarget README/CI | not started |
 
-Also not ported: the Search page. The Flutter app embedded a webview pointing at
-the dashboard's own search UI; GPUI has no webview. The honest options are
-opening that URL in the system browser or building search natively over the
-traces endpoint, and neither is a drop-in.
+The Search page was the one place a straight port was impossible: Flutter embedded
+a webview. It is now native, over the same span snapshot as the trace table, so no
+page is left unported and `content()` is exhaustive over `Page`.
 
 Each row above is a commit. `git log --oneline` on `main` is the trail.
 
