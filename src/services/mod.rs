@@ -10,3 +10,4 @@ pub mod onboarding;
 pub mod paths;
 pub mod process;
 pub mod rpc;
+pub mod team;

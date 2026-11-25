@@ -11,9 +11,13 @@ use jiff::Timestamp;
 
 use crate::domain::dashboard::Dashboard;
 use crate::domain::usage::{self, ModelBreakdown, TimeRange, UsageSummary};
+use crate::services::auth::AuthService;
 use crate::services::config::{ConfigStore, LoadedConfig};
 use crate::services::local_api::{LocalApi, MAX_SPANS, snapshot_from_spans};
+use crate::services::paths::Paths as ServicePaths;
 use crate::services::paths::Paths;
+use crate::services::rpc::ConnectClient;
+use crate::services::team;
 
 /// Refresh at most this often, and skip the round-trip inside this window.
 ///
@@ -31,6 +35,8 @@ pub struct DashboardStore {
     fetch_id: u64,
     /// Model filter for the dashboard's cards and charts.
     selected_model: Option<String>,
+    /// Set while a team-mode allowance fetch is in flight.
+    allowance_in_flight: bool,
 }
 
 impl DashboardStore {
@@ -71,6 +77,7 @@ impl DashboardStore {
             dashboard: Dashboard::default(),
             fetch_id: 0,
             selected_model: None,
+            allowance_in_flight: false,
         }
     }
 
@@ -232,7 +239,72 @@ impl DashboardStore {
         })
         .detach();
 
+        if let Some(base) = self.team_base() {
+            self.fetch_allowance(base, cx);
+        }
+
         cx.notify();
+    }
+
+    /// The remote base this config points at, when it is a team config.
+    fn team_base(&self) -> Option<String> {
+        let remote = self.config.config.remote.as_deref()?.trim_end_matches('/');
+        (!remote.is_empty()).then(|| remote.to_owned())
+    }
+
+    /// Fetches the server-side budget and grants.
+    ///
+    /// Runs off the UI thread: it refreshes the ADC token first, which is a
+    /// network call on a cold start.
+    fn fetch_allowance(&mut self, base: String, cx: &mut Context<Self>) {
+        if self.allowance_in_flight {
+            return;
+        }
+        self.allowance_in_flight = true;
+
+        let environment = match self.dashboard.scope {
+            crate::domain::dashboard::UserScope::Global => "global".to_owned(),
+            crate::domain::dashboard::UserScope::Personal => String::new(),
+        };
+
+        let task = cx.background_executor().spawn(async move {
+            let mut auth = AuthService::new(ServicePaths::from_env());
+            let token = auth
+                .token(Timestamp::now())
+                .map_err(|error| crate::services::rpc::RpcError::Transport(error.to_string()))?;
+            let client = ConnectClient::with_base_url(base).with_bearer(token.access_token);
+            team::fetch_allowance(&client, "", &environment, Timestamp::now())
+        });
+
+        cx.spawn(async move |this, cx| {
+            let outcome = task.await;
+            this.update(cx, |this, cx| {
+                this.allowance_in_flight = false;
+                match outcome {
+                    Ok(Some(allowance)) => {
+                        if let crate::domain::dashboard::Phase::Ready(snapshot)
+                        | crate::domain::dashboard::Phase::Stale { snapshot, .. } =
+                            &mut this.dashboard.phase
+                            && let Some(data) = std::sync::Arc::get_mut(&mut snapshot.data)
+                        {
+                            data.allowance = allowance;
+                            data.team_mode = true;
+                        }
+                    }
+                    // No budget configured on the server is a legitimate answer.
+                    Ok(None) => {}
+                    Err(error) => {
+                        this.dashboard
+                            .fail(crate::domain::dashboard::TelemetryError::Unreachable(
+                                error.to_string(),
+                            ));
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub fn set_range(&mut self, range: TimeRange, cx: &mut Context<Self>) {
