@@ -9,3 +9,4 @@
 //! - `ui` — GPUI views. Reads state, sends intents, performs no IO.
 
 pub mod domain;
+pub mod services;
