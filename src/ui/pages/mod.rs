@@ -4,6 +4,7 @@ pub mod catalog;
 pub mod dashboard;
 pub mod diagnostics;
 pub mod models;
+pub mod onboarding;
 pub mod settings;
 pub mod today;
 pub mod traces;

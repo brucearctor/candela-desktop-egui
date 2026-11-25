@@ -12,7 +12,9 @@ use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::ui::catalog_store::CatalogStore;
-use crate::ui::pages::{catalog, dashboard, diagnostics, models, settings, today, traces};
+use crate::ui::pages::{
+    catalog, dashboard, diagnostics, models, onboarding, settings, today, traces,
+};
 use crate::ui::process_store::ProcessStore;
 use crate::ui::store::DashboardStore;
 use crate::ui::theme;
@@ -120,6 +122,9 @@ pub struct Shell {
     page: Page,
     store: Entity<DashboardStore>,
     pages: Pages,
+    /// Set when no config file exists: the wizard runs instead of the app.
+    needs_onboarding: bool,
+    onboarding_page: Entity<onboarding::OnboardingPage>,
     collapsed: bool,
     /// The shell holds focus so page shortcuts still fire after a click on
     /// empty chrome. Without a focused element GPUI has nowhere to dispatch a
@@ -167,6 +172,20 @@ impl Shell {
 
         let diagnostics_page = cx.new(diagnostics::DiagnosticsPage::new);
 
+        let needs_onboarding = !store.read(cx).config().exists();
+        let shell = cx.entity().downgrade();
+        let onboarding_store = store.clone();
+        let onboarding_page = cx.new(|cx| {
+            onboarding::OnboardingPage::new(
+                onboarding_store,
+                std::rc::Rc::new(move |cx: &mut App| {
+                    let _ = shell.update(cx, |shell, cx| shell.finish_onboarding(cx));
+                }),
+                window,
+                cx,
+            )
+        });
+
         let config = store.read(cx).config().config.clone();
         let providers: Vec<String> = config.providers.iter().map(|p| p.name.clone()).collect();
         let processes =
@@ -179,6 +198,8 @@ impl Shell {
         Self {
             page: Page::Today,
             store,
+            needs_onboarding,
+            onboarding_page,
             pages: Pages {
                 processes,
                 traces,
@@ -191,6 +212,34 @@ impl Shell {
             focus: cx.focus_handle(),
             focused_once: false,
         }
+    }
+
+    /// True while the first-run wizard owns the window.
+    pub fn needs_onboarding(&self) -> bool {
+        self.needs_onboarding
+    }
+
+    pub fn onboarding(&self) -> &Entity<onboarding::OnboardingPage> {
+        &self.onboarding_page
+    }
+
+    /// Called by the wizard once the config is on disk: re-read it, rebuild the
+    /// process rows it just configured, and hand the window back to the app.
+    pub fn finish_onboarding(&mut self, cx: &mut Context<Self>) {
+        self.needs_onboarding = false;
+        self.store.update(cx, |store, cx| store.reload_config(cx));
+
+        let config = self.store.read(cx).config().config.clone();
+        let providers: Vec<String> = config.providers.iter().map(|p| p.name.clone()).collect();
+        let processes =
+            cx.new(|_| ProcessStore::new(providers, config.port, config.lm_studio_port));
+        processes.update(cx, |store, cx| {
+            store.detect(cx);
+            store.start_polling(cx);
+        });
+        self.pages.processes = processes;
+
+        cx.notify();
     }
 
     pub fn page(&self) -> Page {
@@ -313,6 +362,10 @@ impl Render for Shell {
             window.focus(&self.focus, cx);
         }
 
+        if self.needs_onboarding {
+            return self.onboarding_page.clone().into_any_element();
+        }
+
         h_flex()
             .track_focus(&self.focus)
             .size_full()
@@ -345,6 +398,7 @@ impl Render for Shell {
                     .bg(cx.theme().border),
             )
             .child(self.page_body(cx))
+            .into_any_element()
     }
 }
 
