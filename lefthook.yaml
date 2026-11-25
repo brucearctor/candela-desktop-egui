@@ -1,40 +1,55 @@
-# Lefthook — git hooks for Candela Desktop
-# https://github.com/evilmartians/lefthook
+# Lefthook — git hooks for Candela Desktop.
+#
+# The contract these hooks enforce:
+#   - anything that lands in history is formatted, lint-clean, and its subject
+#     parses as a Conventional Commit;
+#   - anything that leaves the machine has passed the test suite.
+#
+# Bypassing a hook (`LEFTHOOK=0 git commit`, `git push --no-verify`) is a review
+# smell. If a hook is wrong, fix the hook in its own commit, do not route around
+# it. Install once per clone with `lefthook install`.
+
+min_version: 2.0.0
 
 pre-commit:
   parallel: true
-  commands:
-    dart-format:
-      glob: "*.dart"
-      run: dart format --set-exit-if-changed {staged_files}
+  jobs:
+    - name: rustfmt
+      glob: "*.rs"
+      run: rustfmt --edition 2024 {staged_files}
       stage_fixed: true
+      fail_text: "rustfmt rewrote staged files. Review the restage, then commit again."
 
-    dart-analyze:
-      glob: "*.dart"
-      run: dart analyze --fatal-infos lib/ test/
+    - name: clippy
+      glob: "*.rs"
+      run: cargo clippy --all-targets --workspace -- -D warnings
+      fail_text: "Clippy denied warnings. Fix the lint, not the lint level."
 
-pre-push:
-  commands:
-    flutter-test:
-      run: flutter test --no-pub
+    - name: manifest
+      glob: "{Cargo.toml,Cargo.lock,rust-toolchain.toml,.cargo/**}"
+      run: cargo check --all-targets --workspace
+      fail_text: "The workspace does not resolve with the staged manifests."
 
-    # Block tag pushes if pubspec.yaml version doesn't match the tag.
-    # Prevents: pubspec says 0.3.0 but you're pushing v0.3.3.
-    tag-version-check:
+    - name: no-debug-leftovers
+      glob: "*.rs"
       run: |
-        # Check if HEAD has a version tag.
-        TAG=$(git tag --points-at HEAD 2>/dev/null | grep '^v[0-9]' | head -1)
-
-        # No version tag on HEAD — skip.
-        if [ -z "$TAG" ]; then
-          exit 0
-        fi
-
-        TAG_VERSION="${TAG#v}"
-        PUBSPEC_VERSION=$(grep '^version:' pubspec.yaml | sed 's/version: *//;s/+.*//')
-        if [ "$TAG_VERSION" != "$PUBSPEC_VERSION" ]; then
-          echo "❌ Tag ${TAG} does not match pubspec.yaml version ${PUBSPEC_VERSION}"
-          echo "   Update pubspec.yaml: version: ${TAG_VERSION}+1"
+        if grep -nE '^\s*(dbg!\(|eprintln!\("TODO)' {staged_files}; then
+          echo "Remove the debug statement, or use tracing::debug! instead."
           exit 1
         fi
-        echo "✅ Tag ${TAG} matches pubspec.yaml"
+
+pre-push:
+  jobs:
+    - name: test
+      run: cargo test --workspace
+      fail_text: "Tests failed. A push is not a checkpoint you can skip."
+
+    - name: fmt
+      run: cargo fmt --all -- --check
+      fail_text: "Run `cargo fmt --all`."
+
+commit-msg:
+  jobs:
+    - name: conventional
+      run: ./scripts/check-commit-msg.sh {1}
+      fail_text: "Subject must read like `type(scope): imperative summary`."

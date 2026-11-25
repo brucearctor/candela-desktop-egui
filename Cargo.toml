@@ -1,0 +1,18 @@
+[package]
+name = "candela-desktop"
+version = "0.9.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+description = "Candela — LLM observability for your machine"
+license = "Apache-2.0"
+
+[dependencies]
+# GPUI Kit pins a matching GPUI release and re-exports gpui, base, component
+# and assets, so the app lists one UI dependency.
+gpui-kit = "0.11"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"

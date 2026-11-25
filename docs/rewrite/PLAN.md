@@ -1,0 +1,84 @@
+# Candela Desktop — GPUI rewrite plan
+
+## Why
+
+The Flutter app reaches ~21k lines of Dart across 71 hand-written files, plus
+16k lines of tests and 62k lines of vendored protobuf. Flutter buys cross-platform
+widgets but costs a full framework runtime, a second language, and a
+webview-only escape hatch for anything native. GPUI renders directly through the
+GPU, ships as one binary, and is the same runtime Zed uses for an editor of
+comparable UI complexity.
+
+## Definition of done
+
+The rewrite is done when this predicate holds on a real machine, not in a test
+harness:
+
+> `cargo run --release` opens a window that, with the `candela` CLI running
+> locally, shows live spend, budget, grants, per-model breakdown and a searchable
+> span list for the selected time range; edits config in place without losing
+> comments; starts and stops local runtimes; and raises the 80% budget
+> notification. The Flutter tree is gone from `main`.
+
+## Scope, quantified
+
+| Area | Dart lines | Rust estimate | Risk |
+| --- | --- | --- | --- |
+| Domain types + aggregation | ~1.2k | ~1.5k | low |
+| Config read/write (YAML, comment-preserving) | ~1.0k | ~1.2k | medium |
+| RPC client (Connect + proto) | ~0.4k + 62k generated | ~0.6k + generated | medium |
+| Auth (ADC, ID token) | ~0.5k | ~0.6k | medium |
+| Process manager (spawn, health, logs) | ~0.7k | ~0.9k | medium |
+| UI: shell, theme, 8 pages, 13 widgets | ~12k | ~13k | high (volume) |
+| Tray, notifications, brew, updater | ~1.0k | ~1.4k | high (platform APIs) |
+| **Total** | **~17k** | **~19k** | |
+
+This is a multi-week program. It is sequenced as vertical slices, one commit
+per slice, so the app is runnable at every step.
+
+## Rigour
+
+High on the domain and the RPC boundary, because a wrong shape there is a
+one-way door across every page. Low ceremony on widget grinding, because a bad
+table row is a one-line fix.
+
+Gates:
+
+- `lefthook` pre-commit / commit-msg / pre-push (see `CONTRIBUTING.md`).
+- Domain unit tests, ported from the Dart suite, one test file per module.
+- RPC tests against recorded JSON fixtures captured from a live proxy, so the
+  client is verified without a running backend in CI.
+- Manual gate per UI slice: window opens, screenshot compared against the
+  Flutter screenshot for the same page.
+
+## Phases
+
+Each phase ends in a commit and a runnable binary.
+
+| # | Phase | Predicate it proves |
+| --- | --- | --- |
+| 0 | Toolchain, hooks, GPUI window | a window opens from `cargo run` |
+| 1 | Domain types + aggregation | ported tests pass, no IO |
+| 2 | Config load/parse + validation | a real `config.yaml` parses, issues surface |
+| 3 | Theme + shell (sidebar, routing, empty pages) | click through all 8 pages |
+| 4 | RPC client + fixtures | dashboard data renders from a live proxy |
+| 5 | Today page + budget/grant cards | spend vs budget matches the CLI |
+| 6 | Dashboard page (charts, ranges, scope toggle) | range switches refetch |
+| 7 | Traces page (filter, sort, expand) | a span detail shows prompt/completion |
+| 8 | Models + Catalog pages | admin toggle writes through |
+| 9 | Settings page (config editor, mode, caching) | edits round-trip with comments |
+| 10 | Diagnostics page | each check reports pass/fail |
+| 11 | Auth + onboarding | fresh machine reaches the app |
+| 12 | Process manager + local services card | start/stop a runtime from the UI |
+| 13 | Tray, notifications, launch-at-login | close minimises, 80% alert fires |
+| 14 | Update check + brew channel | version banner appears |
+| 15 | Delete the Flutter tree, retarget README/CI | `main` is Rust only |
+
+## Platform default
+
+Linux is the platform this machine can verify, and it is where the rewrite is
+developed. macOS stays a first-class target because the released app is a brew
+cask; platform-specific services (tray, notifications, launch-at-login, brew)
+sit behind a `platform` service trait with a Linux implementation first and a
+macOS implementation behind `#[cfg(target_os = "macos")]`. Windows is out of
+scope until the parity predicate holds on the first two.

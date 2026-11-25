@@ -49,3 +49,7 @@ app.*.map.json
 result
 *.sparkle_private_key*
 .sparkle_private_key.tmp
+
+# Rust
+/target/
+**/*.rs.bk
