@@ -49,6 +49,19 @@ impl DashboardStore {
         Self::with_api(LocalApi::new(config.config.port), config)
     }
 
+    /// A store holding one fabricated snapshot, for UI tests.
+    ///
+    /// No config, no network, no timer: the window renders real rows from data
+    /// the test controls.
+    pub fn seeded(data: crate::domain::dashboard::TelemetrySnapshot) -> Self {
+        let mut store = Self::with_api(
+            LocalApi::with_base_url("http://127.0.0.1:1"),
+            LoadedConfig::missing("/nonexistent/config.yaml"),
+        );
+        store.dashboard.succeed(data, Timestamp::now());
+        store
+    }
+
     /// Builds a store against an explicit endpoint. Tests use it to point at a
     /// fixture server, or at a closed port to pin the error state.
     pub fn with_api(api: LocalApi, config: LoadedConfig) -> Self {

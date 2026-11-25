@@ -2,6 +2,7 @@
 
 pub mod dashboard;
 pub mod today;
+pub mod traces;
 
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::DropdownButton;

@@ -25,7 +25,9 @@ fn main() {
                 ..Default::default()
             };
 
-            gpui_kit::open_window(options, cx, |_, cx| cx.new(Shell::new))
-                .expect("failed to open window");
+            gpui_kit::open_window(options, cx, |window, cx| {
+                cx.new(|cx| Shell::new(window, cx))
+            })
+            .expect("failed to open window");
         });
 }

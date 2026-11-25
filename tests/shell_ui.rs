@@ -13,7 +13,7 @@ fn boot(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
         gpui_kit::init(cx);
         shell::init(cx);
     });
-    cx.add_window_view(|_, cx| {
+    cx.add_window_view(|window, cx| {
         // A closed port and no `start`: no polling, no network, no timers. The
         // page renders its error state, which is what an unconfigured install
         // shows anyway.
@@ -23,7 +23,7 @@ fn boot(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
                 LoadedConfig::missing("/nonexistent/config.yaml"),
             )
         });
-        Shell::with_store(store, cx)
+        Shell::with_store(window, store, cx)
     })
 }
 

@@ -11,7 +11,7 @@ use gpui_kit::component::sidebar::{Sidebar, SidebarMenu, SidebarMenuItem};
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::*;
 
-use crate::ui::pages::{dashboard, today};
+use crate::ui::pages::{dashboard, today, traces};
 use crate::ui::store::DashboardStore;
 use crate::ui::theme;
 
@@ -117,6 +117,7 @@ impl Page {
 pub struct Shell {
     page: Page,
     store: Entity<DashboardStore>,
+    traces: Entity<traces::TracesPage>,
     collapsed: bool,
     /// The shell holds focus so page shortcuts still fire after a click on
     /// empty chrome. Without a focused element GPUI has nowhere to dispatch a
@@ -128,20 +129,28 @@ pub struct Shell {
 impl Shell {
     /// The application shell: reads config, points at the local proxy, and
     /// starts polling.
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let store = cx.new(DashboardStore::new);
         store.update(cx, |store, cx| store.start(cx));
-        Self::with_store(store, cx)
+        Self::with_store(window, store, cx)
     }
 
     /// A shell around an existing store. Tests use this so a window can be
     /// rendered without a proxy, a poll timer, or a real config on disk.
-    pub fn with_store(store: Entity<DashboardStore>, cx: &mut Context<Self>) -> Self {
+    pub fn with_store(
+        window: &mut Window,
+        store: Entity<DashboardStore>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         theme::apply(ThemeMode::Dark, cx);
+
+        let traces_store = store.clone();
+        let traces = cx.new(|cx| traces::TracesPage::new(traces_store, window, cx));
 
         Self {
             page: Page::Today,
             store,
+            traces,
             collapsed: false,
             focus: cx.focus_handle(),
             focused_once: false,
@@ -202,6 +211,11 @@ impl Shell {
         &self.store
     }
 
+    /// The traces page entity, so a test can assert its state directly.
+    pub fn traces_entity(&self) -> &Entity<traces::TracesPage> {
+        &self.traces
+    }
+
     fn page_body(&self, cx: &mut Context<Self>) -> AnyElement {
         v_flex()
             .flex_1()
@@ -209,17 +223,23 @@ impl Shell {
             .min_w_0()
             .overflow_hidden()
             .bg(cx.theme().background)
-            .child(content(self.page, &self.store, cx))
+            .child(content(self.page, &self.store, &self.traces, cx))
             .into_any_element()
     }
 }
 
 /// The selected page's body. Each port moves a match arm from the placeholder
 /// to a real view.
-fn content(page: Page, store: &Entity<DashboardStore>, cx: &App) -> AnyElement {
+fn content(
+    page: Page,
+    store: &Entity<DashboardStore>,
+    traces: &Entity<traces::TracesPage>,
+    cx: &App,
+) -> AnyElement {
     match page {
         Page::Today => today::render(store, cx),
         Page::Dashboard => dashboard::render(store, cx),
+        Page::Traces => traces.clone().into_any_element(),
         _ => v_flex()
             .flex_1()
             .w_full()
