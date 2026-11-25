@@ -101,12 +101,32 @@ pub struct ProviderConfig {
     pub models: Vec<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AnthropicCache {
+    pub mode: CachingMode,
+    pub ttl: CacheTtl,
+}
+
+impl Default for AnthropicCache {
+    fn default() -> Self {
+        Self {
+            mode: CachingMode::Off,
+            ttl: CacheTtl::FiveMinutes,
+        }
+    }
+}
+
+/// GCP settings for the solo-cloud providers.
+///
+/// Anthropic caching lives under `anthropic`, which is where the CLI reads it
+/// today. Older builds wrote `prompt_caching`, `caching_mode` and `cache_ttl`
+/// directly on `vertex_ai`; the parser accepts those, reports them as moved,
+/// and every write targets the nested keys only.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VertexAi {
     pub project: Option<String>,
     pub region: Option<String>,
-    pub caching: CachingMode,
-    pub cache_ttl: CacheTtl,
+    pub anthropic: AnthropicCache,
 }
 
 impl VertexAi {
@@ -115,7 +135,7 @@ impl VertexAi {
     }
 
     pub fn caching_enabled(&self) -> bool {
-        self.caching != CachingMode::Off
+        self.anthropic.mode != CachingMode::Off
     }
 }
 
@@ -384,8 +404,10 @@ mod tests {
             vertex_ai: Some(VertexAi {
                 project: Some("my-project".into()),
                 region: None,
-                caching: CachingMode::Auto,
-                cache_ttl: CacheTtl::FiveMinutes,
+                anthropic: AnthropicCache {
+                    mode: CachingMode::Auto,
+                    ttl: CacheTtl::FiveMinutes,
+                },
             }),
             ..with_providers(&["google"])
         };
@@ -421,8 +443,10 @@ mod tests {
         let vertex = VertexAi {
             project: None,
             region: Some("europe-west4".into()),
-            caching: CachingMode::Off,
-            cache_ttl: CacheTtl::OneHour,
+            anthropic: AnthropicCache {
+                mode: CachingMode::Off,
+                ttl: CacheTtl::OneHour,
+            },
         };
         assert_eq!(vertex.effective_region(), "europe-west4");
         assert!(!vertex.caching_enabled());

@@ -85,6 +85,11 @@ impl Paths {
         self.platform
     }
 
+    /// Reads one environment variable, treating an empty value as unset.
+    pub fn env_var(&self, key: &str) -> Option<&str> {
+        self.var(key)
+    }
+
     fn var(&self, key: &str) -> Option<&str> {
         self.env
             .get(key)

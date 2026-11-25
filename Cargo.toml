@@ -16,6 +16,10 @@ gpui-kit = "0.11"
 # honest instants without a second time crate at every boundary.
 jiff = "1"
 
+# Lossless YAML: reads config into domain values and, later, edits values in
+# place so comments and formatting survive a settings change.
+yaml-edit = "0.3"
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
