@@ -318,7 +318,7 @@ Verification is split honestly. The Linux backend is exercised live over the
 session bus: the menu a panel reads, Start All and Stop All with no window, Show
 Window, and Quit stopping the spawned processes. The macOS module is type-checked
 against the real `tray-icon` crate by compiling it for `aarch64-apple-darwin` in a
-scratch crate (`cargo check --target aarch64-apple-darwin`), because the app itself
+scratch crate, which `scripts/check-macos-target.sh` automates; the app itself
 cannot be checked for that target while `ring`'s C build needs an Apple toolchain.
 Runtime behaviour of the status item still needs a Mac.
 

@@ -139,8 +139,10 @@ cask.
 - The tray has two backends: StatusNotifierItem over D-Bus on Linux, and an
   `NSStatusItem` through `tray-icon` on macOS. Both render the same menu entries.
   The macOS module is type-checked for `aarch64-apple-darwin` against the real
-  crate, but has not been run on a Mac; that observation is tracked with the
-  signed `.dmg` in the packaging work. Without a tray the app keeps GPUI's
+  crate with `scripts/check-macos-target.sh`, but has not been run on a Mac; that
+  observation is tracked with the signed `.dmg` in the packaging work. The check
+  is per-module because the whole app cannot be checked for that target while
+  `ring`'s C build needs an Apple toolchain. Without a tray the app keeps GPUI's
   default quit-on-last-window-closed so it can never end up invisible.
 
 Windows is out of scope until the parity predicate holds on the first two.
