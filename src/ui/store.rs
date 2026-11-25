@@ -60,10 +60,16 @@ impl DashboardStore {
     /// No config, no network, no timer: the window renders real rows from data
     /// the test controls.
     pub fn seeded(data: crate::domain::dashboard::TelemetrySnapshot) -> Self {
-        let mut store = Self::with_api(
-            LocalApi::with_base_url("http://127.0.0.1:1"),
-            LoadedConfig::missing("/nonexistent/config.yaml"),
-        );
+        Self::seeded_with(data, LoadedConfig::missing("/nonexistent/config.yaml"))
+    }
+
+    /// A seeded store whose config reports a file, so a shell built on it shows
+    /// the app rather than the first-run wizard.
+    pub fn seeded_with(
+        data: crate::domain::dashboard::TelemetrySnapshot,
+        config: LoadedConfig,
+    ) -> Self {
+        let mut store = Self::with_api(LocalApi::with_base_url("http://127.0.0.1:1"), config);
         store.dashboard.succeed(data, Timestamp::now());
         store
     }

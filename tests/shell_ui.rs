@@ -1,12 +1,27 @@
 //! The shell's navigation, driven the way a user drives it.
 
-use candela_desktop::services::config::LoadedConfig;
-use candela_desktop::services::local_api::LocalApi;
+use candela_desktop::domain::config::CandelaConfig;
+use candela_desktop::services::config::{ConfigSource, LoadedConfig};
 use candela_desktop::ui::shell::{self, Page, Shell};
 use candela_desktop::ui::store::DashboardStore;
 // Explicit imports: `gpui_kit::*` also pulls GPUI's own `test` macro, which
 // shadows the builtin attribute and makes `#[gpui_kit::test]` recurse.
 use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext};
+
+/// A config that reports a file, so the shell shows the app instead of the
+/// first-run wizard. The file is written but never read by these tests.
+fn existing_config() -> LoadedConfig {
+    let path = std::env::temp_dir().join("candela-ui-tests-config.yaml");
+    let _ = std::fs::write(&path, "port: 8181\n");
+
+    LoadedConfig {
+        config: CandelaConfig::default(),
+        path,
+        source: ConfigSource::File,
+        modified_at: None,
+        warnings: Vec::new(),
+    }
+}
 
 fn boot(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
     cx.update(|cx| {
@@ -17,12 +32,7 @@ fn boot(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
         // A closed port and no `start`: no polling, no network, no timers. The
         // page renders its error state, which is what an unconfigured install
         // shows anyway.
-        let store = cx.new(|_| {
-            DashboardStore::with_api(
-                LocalApi::with_base_url("http://127.0.0.1:1"),
-                LoadedConfig::missing("/nonexistent/config.yaml"),
-            )
-        });
+        let store = cx.new(|_| DashboardStore::seeded_with(Default::default(), existing_config()));
         Shell::with_store(window, store, cx)
     })
 }

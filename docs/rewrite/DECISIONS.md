@@ -124,3 +124,42 @@ fails.
 The check is `/_local/api/traces?limit=1`: the endpoint the dashboard actually
 depends on. Health here means "the thing this app needs works", not "the process
 is listening".
+
+## D13 — Auth refreshes ADC tokens directly, and trusts the id token's email
+
+The ADC file for a user credential holds a client id, secret and refresh token,
+which is all the OAuth2 token endpoint needs. No `gcloud` subprocess, same as the
+Go CLI.
+
+`expires_in` is honoured (Google answers 3599) and a token counts as expired a
+minute early, so a request never starts with one that dies in flight. The id
+token's email claim is decoded for a label only: its signature is not verified
+because it arrived over TLS in the same response that issued the access token,
+and it is never used for an authorization decision.
+
+## D14 — The first-run wizard parses back what it writes
+
+The generated config is read with the app's own parser before it is written, and
+the write is refused if the port does not round-trip. A wizard that produces a
+file the app cannot read is worse than no wizard.
+
+The wizard takes the window instead of floating over the app: with no config the
+app has no port to poll and no providers to manage, so there is nothing behind it
+to show.
+
+## D15 — Team budget comes from the remote; team spans still come from the local proxy
+
+`GetDashboardData` is called directly against the configured remote with the
+caller's token, because the local proxy serves only RuntimeService.
+
+Three shapes the wire forced:
+
+- A missing budget context means no budget, not a zero budget. `$0 of $0` reads
+  as an exhausted allowance.
+- Grants can arrive without a budget; that is a real configuration.
+- `BudgetGrant` carries no expiry, so a grant is treated as unexpiring rather
+  than given an invented deadline that would warn falsely.
+
+Known gap: the same response also carries a usage summary and per-model rows, and
+those are not mapped yet. Budget cards are correct in team mode; the call list is
+still the machine's own.
