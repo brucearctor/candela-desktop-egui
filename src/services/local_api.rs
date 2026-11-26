@@ -349,7 +349,7 @@ mod tests {
     fn an_empty_result_is_an_empty_state_not_an_error() {
         let snapshot = snapshot_from_spans(
             Vec::new(),
-            TimeRange::TodayUtc,
+            TimeRange::Today,
             at("2026-11-25T12:00:00Z"),
             false,
         );

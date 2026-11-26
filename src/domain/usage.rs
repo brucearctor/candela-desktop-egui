@@ -1,7 +1,6 @@
 use jiff::Timestamp;
 
-/// Seconds in a day. UTC days are always this long, which is what lets
-/// [`TimeRange::TodayUtc`] snap without a timezone database lookup.
+/// Seconds in a day, used only for the best-effort UTC fallback.
 const DAY_SECS: i64 = 86_400;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -105,11 +104,12 @@ impl ModelBreakdown {
     }
 }
 
-/// [`TimeRange::TodayUtc`] is deliberately not "the last 24 hours": it matches
-/// the web dashboard and the budget reset period, both of which are UTC days.
+/// Today is the local calendar day, the one the page header prints. The Flutter
+/// app used a UTC day to match the web dashboard; the header still showed the
+/// local date, so from 21:00 in UTC-3 the page said "today" and showed nothing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TimeRange {
-    TodayUtc,
+    Today,
     Last24h,
     #[default]
     Last7d,
@@ -117,31 +117,42 @@ pub enum TimeRange {
 }
 
 impl TimeRange {
-    pub const ALL: [Self; 4] = [Self::TodayUtc, Self::Last24h, Self::Last7d, Self::Last30d];
+    pub const ALL: [Self; 4] = [Self::Today, Self::Last24h, Self::Last7d, Self::Last30d];
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::TodayUtc => "Today",
+            Self::Today => "Today",
             Self::Last24h => "24h",
             Self::Last7d => "7d",
             Self::Last30d => "30d",
         }
     }
 
-    /// UTC midnight is computed by flooring epoch seconds, so this never needs
-    /// a timezone database and is total for every timestamp.
     pub fn start(self, now: Timestamp) -> Timestamp {
+        self.start_in(now, jiff::tz::TimeZone::system())
+    }
+
+    /// The window start in an explicit zone, so the local-day rule is testable.
+    pub fn start_in(self, now: Timestamp, tz: jiff::tz::TimeZone) -> Timestamp {
         match self {
-            Self::TodayUtc => {
-                let secs = now.as_second();
-                Timestamp::from_second(secs - secs.rem_euclid(DAY_SECS))
-                    .expect("floored epoch seconds are always representable")
-            }
+            // `start_of_day` resolves a DST gap at midnight; the UTC floor is a
+            // total fallback for a zone that reports one it cannot resolve.
+            Self::Today => now
+                .to_zoned_datetime(tz)
+                .start_of_day()
+                .map(|zoned| zoned.timestamp())
+                .unwrap_or_else(|_| utc_midnight(now)),
             Self::Last24h => now - jiff::SignedDuration::from_hours(24),
             Self::Last7d => now - jiff::SignedDuration::from_hours(24 * 7),
             Self::Last30d => now - jiff::SignedDuration::from_hours(24 * 30),
         }
     }
+}
+
+fn utc_midnight(now: Timestamp) -> Timestamp {
+    let secs = now.as_second();
+    Timestamp::from_second(secs - secs.rem_euclid(DAY_SECS))
+        .expect("floored epoch seconds are always representable")
 }
 
 /// Chart series are left empty: they are bucketed per range by the caller that
@@ -366,16 +377,24 @@ mod tests {
     }
 
     #[test]
-    fn today_range_snaps_to_utc_midnight() {
-        let now: Timestamp = "2026-11-25T13:47:09Z".parse().unwrap();
-        let start = TimeRange::TodayUtc.start(now);
-        assert_eq!(start.to_string(), "2026-11-25T00:00:00Z");
+    fn today_range_starts_at_local_midnight() {
+        let now: Timestamp = "2026-11-26T01:47:09Z".parse().unwrap();
+        let sao_paulo = jiff::tz::TimeZone::get("America/Sao_Paulo").unwrap();
+
+        assert_eq!(
+            TimeRange::Today.start_in(now, sao_paulo).to_string(),
+            "2026-11-25T03:00:00Z",
+            "22:47 in UTC-3 is still November 25 locally"
+        );
     }
 
     #[test]
     fn today_range_is_never_in_the_future() {
-        let midnight: Timestamp = "2026-11-25T00:00:00Z".parse().unwrap();
-        assert_eq!(TimeRange::TodayUtc.start(midnight), midnight);
+        let now: Timestamp = "2026-11-25T00:00:00Z".parse().unwrap();
+        let start = TimeRange::Today.start(now);
+
+        assert!(start <= now);
+        assert!(now - start < jiff::SignedDuration::from_hours(24));
     }
 
     #[test]

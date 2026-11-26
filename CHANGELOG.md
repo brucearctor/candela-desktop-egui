@@ -31,6 +31,14 @@ deleted; the old implementation remains in git history at `e93a8b4`.
 - IDE integration for Continue, Zed and Open Design, merged into the user's JSON
 - Update check against the releases feed, with a `brew upgrade --cask` path
 
+### Fixes
+- Team mode sends the selected time window and shows the server's own totals; the
+  Dashboard previously summed one 50-span page and undercounted. Today now uses the
+  local calendar day and its own backend query, so it no longer goes blank at the
+  UTC date rollover.
+- A cold start retries a failed fetch for a few seconds while the managed proxy
+  comes up, instead of showing "connection refused" until the next poll.
+
 ### Not yet
 
 - macOS packaging: the signed `.dmg` and Homebrew cask the Flutter pipeline

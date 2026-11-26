@@ -27,7 +27,7 @@ impl PeriodComparison {
 
     pub fn label_for_range(range: TimeRange) -> &'static str {
         match range {
-            TimeRange::TodayUtc => "vs earlier today",
+            TimeRange::Today => "vs earlier today",
             TimeRange::Last24h => "vs earlier 24h",
             TimeRange::Last7d => "vs earlier 7d",
             TimeRange::Last30d => "vs earlier 30d",
@@ -114,6 +114,6 @@ mod tests {
             PeriodComparison::label_for_range(TimeRange::Last7d),
             "vs earlier 7d"
         );
-        assert!(!PeriodComparison::label_for_range(TimeRange::TodayUtc).contains("last"));
+        assert!(!PeriodComparison::label_for_range(TimeRange::Today).contains("last"));
     }
 }

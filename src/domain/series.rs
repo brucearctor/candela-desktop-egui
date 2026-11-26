@@ -11,7 +11,7 @@ use super::usage::{SpanRecord, TimeRange, TimeSeriesPoint};
 
 pub fn bucket_count(range: TimeRange) -> usize {
     match range {
-        TimeRange::TodayUtc | TimeRange::Last24h => 48,
+        TimeRange::Today | TimeRange::Last24h => 48,
         TimeRange::Last7d => 28,
         TimeRange::Last30d => 30,
     }
@@ -19,7 +19,7 @@ pub fn bucket_count(range: TimeRange) -> usize {
 
 fn nominal_duration(range: TimeRange) -> SignedDuration {
     match range {
-        TimeRange::TodayUtc | TimeRange::Last24h => SignedDuration::from_hours(24),
+        TimeRange::Today | TimeRange::Last24h => SignedDuration::from_hours(24),
         TimeRange::Last7d => SignedDuration::from_hours(24 * 7),
         TimeRange::Last30d => SignedDuration::from_hours(24 * 30),
     }
@@ -72,7 +72,7 @@ where
 pub fn label(at: Timestamp, range: TimeRange) -> String {
     let local = at.to_zoned_datetime(TimeZone::system());
     match range {
-        TimeRange::TodayUtc | TimeRange::Last24h => local.strftime("%H:%M").to_string(),
+        TimeRange::Today | TimeRange::Last24h => local.strftime("%H:%M").to_string(),
         TimeRange::Last7d | TimeRange::Last30d => local.strftime("%b %-d").to_string(),
     }
 }
@@ -109,7 +109,7 @@ mod tests {
 
     #[test]
     fn bucket_counts_match_the_ranges() {
-        assert_eq!(bucket_count(TimeRange::TodayUtc), 48);
+        assert_eq!(bucket_count(TimeRange::Today), 48);
         assert_eq!(bucket_count(TimeRange::Last24h), 48);
         assert_eq!(bucket_count(TimeRange::Last7d), 28);
         assert_eq!(bucket_count(TimeRange::Last30d), 30);
@@ -198,7 +198,7 @@ mod tests {
     #[test]
     fn the_day_range_starts_at_utc_midnight() {
         let now = at("2026-11-25T13:47:00Z");
-        let series = series(&[], TimeRange::TodayUtc, now, |_| 1.0);
+        let series = series(&[], TimeRange::Today, now, |_| 1.0);
         let first = series.first().unwrap();
         // 48 buckets over a UTC day; the first label is 00:00 local only if the
         // machine is on UTC, so assert the count and that the axis is a clock.

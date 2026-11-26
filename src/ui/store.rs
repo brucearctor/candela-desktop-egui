@@ -33,7 +33,12 @@ pub struct DashboardStore {
     /// cannot overwrite the current one.
     fetch_id: u64,
     selected_model: Option<String>,
+    /// The team backend's own aggregate for today, fetched alongside the range.
+    day: Option<team::TeamDashboard>,
     allowance_in_flight: bool,
+    /// Fast retries after a transport failure, so a proxy that was auto-started
+    /// a moment ago is not reported as down for a whole poll interval.
+    retries: u8,
     alerts: crate::domain::alerts::AlertState,
     /// Swappable so the alert path is testable.
     notifier: std::sync::Arc<dyn Notifier>,
@@ -82,10 +87,28 @@ impl DashboardStore {
             dashboard: Dashboard::default(),
             fetch_id: 0,
             selected_model: None,
+            day: None,
             allowance_in_flight: false,
+            retries: 0,
             alerts: Default::default(),
             notifier: std::sync::Arc::new(SystemNotifier),
         }
+    }
+
+    /// Attaches a team day aggregate, for tests that need Today's own window.
+    #[cfg(test)]
+    pub(crate) fn with_day(
+        mut self,
+        summary: crate::domain::usage::UsageSummary,
+        models: Vec<ModelBreakdown>,
+    ) -> Self {
+        self.day = Some(team::TeamDashboard {
+            summary,
+            models,
+            allowance: None,
+            empty: false,
+        });
+        self
     }
 
     pub fn with_notifier(mut self, notifier: std::sync::Arc<dyn Notifier>) -> Self {
@@ -182,13 +205,52 @@ impl DashboardStore {
         cx.notify();
     }
 
+    /// Totals for the range on screen, filtered to the selected model.
+    ///
+    /// Team mode takes the server's own aggregate. Summing the span page was
+    /// wrong twice over: the page is capped at 50 rows, and the rows are a
+    /// sample of the window, not the window.
     pub fn filtered_summary(&self) -> Option<crate::domain::usage::UsageSummary> {
+        let snapshot = self.dashboard.snapshot()?;
+        if snapshot.data.team_mode {
+            return Some(match self.selected_model.as_deref() {
+                None => snapshot.data.summary.clone(),
+                Some(model) => model_summary(&snapshot.data, model),
+            });
+        }
         self.summary_for(self.dashboard.range)
+    }
+
+    /// Today's totals, from the server's own today window in team mode.
+    pub fn today_summary(&self) -> Option<crate::domain::usage::UsageSummary> {
+        let snapshot = self.dashboard.snapshot()?;
+        if snapshot.data.team_mode {
+            let day = self.day.as_ref()?;
+            return Some(match self.selected_model.as_deref() {
+                None => day.summary.clone(),
+                Some(model) => model_summary_from(&day.summary, &day.models, model),
+            });
+        }
+        self.summary_for(TimeRange::Today)
+    }
+
+    pub fn today_models(&self) -> Vec<ModelBreakdown> {
+        let Some(snapshot) = self.dashboard.snapshot() else {
+            return Vec::new();
+        };
+        if snapshot.data.team_mode {
+            return self
+                .day
+                .as_ref()
+                .map(|day| day.models.clone())
+                .unwrap_or_default();
+        }
+        self.models_for(TimeRange::Today)
     }
 
     /// Totals and series for an explicit window.
     ///
-    /// Today asks for `TodayUtc` regardless of the range the Dashboard is set to:
+    /// Today asks for `Today` regardless of the range the Dashboard is set to:
     /// the page is about today, and its numbers must not change when someone
     /// leaves a 30-day range on another tab.
     pub fn summary_for(&self, range: TimeRange) -> Option<UsageSummary> {
@@ -210,6 +272,9 @@ impl DashboardStore {
         let Some(snapshot) = self.dashboard.snapshot() else {
             return Vec::new();
         };
+        if snapshot.data.team_mode && range != TimeRange::Today {
+            return snapshot.data.models.clone();
+        }
         let spans = usage::window(&snapshot.data.spans, range, snapshot.fetched_at);
         usage::breakdown_by_model(&spans)
     }
@@ -238,10 +303,14 @@ impl DashboardStore {
                 }
                 match outcome {
                     Ok(snapshot) => {
+                        this.retries = 0;
                         this.dashboard.succeed(snapshot, Timestamp::now());
                         this.check_alerts();
                     }
-                    Err(error) => this.dashboard.fail(error),
+                    Err(error) => {
+                        this.dashboard.fail(error);
+                        this.retry_soon(cx);
+                    }
                 }
                 cx.notify();
             })
@@ -317,15 +386,20 @@ impl DashboardStore {
         let range = self.dashboard.range;
 
         let task = cx.background_executor().spawn(async move {
+            let now = Timestamp::now();
             // No token here on purpose: the proxy adds IAP and user credentials.
             let client = ConnectClient::with_base_url(base);
-            let dashboard = team::fetch(&client, "", &environment, range, Timestamp::now())?;
+            let dashboard = team::fetch(&client, "", &environment, range, now)?;
 
             // Spans are a second RPC, and a failure there must not blank the
             // budget the first one returned: a partial answer beats none.
-            let spans = team::fetch_spans(&client, "", Timestamp::now()).unwrap_or_default();
+            let spans = team::fetch_spans(&client, "", range, now).unwrap_or_default();
 
-            Ok::<_, crate::services::rpc::RpcError>((dashboard, spans))
+            // The Today page is its own window, not a slice of the range. A
+            // failure here leaves it empty rather than showing the wrong window.
+            let day = team::fetch(&client, "", &environment, TimeRange::Today, now).ok();
+
+            Ok::<_, crate::services::rpc::RpcError>((dashboard, spans, day))
         });
 
         cx.spawn(async move |this, cx| {
@@ -334,7 +408,30 @@ impl DashboardStore {
                 this.allowance_in_flight = false;
 
                 match outcome {
-                    Ok((dashboard, spans)) => {
+                    Ok((mut dashboard, spans, day)) => {
+                        this.retries = 0;
+                        this.day = day;
+                        // The backend sends no cost or token series. Bucket the
+                        // span page for the shape, then scale it to the exact
+                        // total so the chart and the card cannot disagree.
+                        if dashboard.summary.cost_over_time.is_empty() {
+                            dashboard.summary.cost_over_time = scaled_series(
+                                &spans,
+                                range,
+                                Timestamp::now(),
+                                |span| span.cost_usd,
+                                dashboard.summary.total_cost_usd,
+                            );
+                        }
+                        if dashboard.summary.tokens_over_time.is_empty() {
+                            dashboard.summary.tokens_over_time = scaled_series(
+                                &spans,
+                                range,
+                                Timestamp::now(),
+                                |span| (span.input_tokens + span.output_tokens) as f64,
+                                dashboard.summary.total_tokens() as f64,
+                            );
+                        }
                         this.dashboard.succeed(
                             crate::domain::dashboard::TelemetrySnapshot {
                                 summary: dashboard.summary,
@@ -352,6 +449,7 @@ impl DashboardStore {
                             .fail(crate::domain::dashboard::TelemetryError::Unreachable(
                                 error.to_string(),
                             ));
+                        this.retry_soon(cx);
                     }
                 }
                 cx.notify();
@@ -361,8 +459,28 @@ impl DashboardStore {
         .detach();
     }
 
+    /// Retries a failed fetch a few times, a couple of seconds apart.
+    ///
+    /// The first request launches at the same instant as the managed proxy, so
+    /// without this a cold start paints "connection refused" and leaves it there
+    /// until the next poll.
+    fn retry_soon(&mut self, cx: &mut Context<Self>) {
+        const MAX_RETRIES: u8 = 5;
+        if self.retries >= MAX_RETRIES {
+            return;
+        }
+        self.retries += 1;
+
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(2)).await;
+            this.update(cx, |this, cx| this.refresh(cx)).ok();
+        })
+        .detach();
+    }
+
     pub fn set_range(&mut self, range: TimeRange, cx: &mut Context<Self>) {
         if self.dashboard.set_range(range) {
+            self.retries = 0;
             self.refresh(cx);
             cx.notify();
         }
@@ -370,6 +488,7 @@ impl DashboardStore {
 
     pub fn toggle_scope(&mut self, cx: &mut Context<Self>) {
         if self.dashboard.toggle_scope() {
+            self.retries = 0;
             self.refresh(cx);
             cx.notify();
         }
@@ -393,6 +512,86 @@ fn unreachable_config() -> LoadedConfig {
 ///
 /// Separate from the store so the rule is testable without a window: team mode
 /// talks to the local proxy, and the remote address is the proxy's business.
+fn scaled_series(
+    spans: &[crate::domain::usage::SpanRecord],
+    range: TimeRange,
+    now: Timestamp,
+    metric: impl Fn(&crate::domain::usage::SpanRecord) -> f64,
+    total: f64,
+) -> Vec<crate::domain::usage::TimeSeriesPoint> {
+    use crate::domain::usage::TimeSeriesPoint;
+
+    let points = crate::domain::series::series(spans, range, now, metric);
+    let sum: f64 = points.iter().map(|point| point.value).sum();
+    if sum <= 0.0 {
+        return points;
+    }
+
+    let factor = total / sum;
+    points
+        .into_iter()
+        .map(|point| TimeSeriesPoint {
+            label: point.label,
+            value: point.value * factor,
+        })
+        .collect()
+}
+
+/// One model's totals, with the range's series scaled by its share.
+///
+/// The server returns no per-model series, and the span page cannot supply one
+/// without undercounting, so the chart keeps the range's shape and the cards
+/// carry the exact totals.
+fn model_summary(
+    data: &crate::domain::dashboard::TelemetrySnapshot,
+    model: &str,
+) -> crate::domain::usage::UsageSummary {
+    model_summary_from(&data.summary, &data.models, model)
+}
+
+fn model_summary_from(
+    summary: &crate::domain::usage::UsageSummary,
+    models: &[ModelBreakdown],
+    model: &str,
+) -> crate::domain::usage::UsageSummary {
+    use crate::domain::usage::{TimeSeriesPoint, UsageSummary};
+
+    let Some(row) = models.iter().find(|row| row.model == model) else {
+        return UsageSummary::default();
+    };
+
+    fn share(part: f64, whole: f64) -> f64 {
+        if whole > 0.0 { part / whole } else { 0.0 }
+    }
+    fn scaled(points: &[TimeSeriesPoint], factor: f64) -> Vec<TimeSeriesPoint> {
+        points
+            .iter()
+            .map(|point| TimeSeriesPoint {
+                label: point.label.clone(),
+                value: point.value * factor,
+            })
+            .collect()
+    }
+
+    let cost_share = share(row.cost_usd, summary.total_cost_usd);
+    let token_share = share(
+        (row.input_tokens + row.output_tokens) as f64,
+        (summary.total_input_tokens + summary.total_output_tokens) as f64,
+    );
+    let call_share = share(row.call_count as f64, summary.total_calls as f64);
+
+    UsageSummary {
+        total_calls: row.call_count,
+        total_input_tokens: row.input_tokens,
+        total_output_tokens: row.output_tokens,
+        total_cost_usd: row.cost_usd,
+        avg_latency_ms: row.avg_latency_ms,
+        cost_over_time: scaled(&summary.cost_over_time, cost_share),
+        tokens_over_time: scaled(&summary.tokens_over_time, token_share),
+        calls_over_time: scaled(&summary.calls_over_time, call_share),
+    }
+}
+
 pub fn team_proxy_base(config: &crate::domain::config::CandelaConfig) -> Option<String> {
     let remote = config.remote.as_deref()?.trim();
     if remote.is_empty() {
@@ -406,8 +605,119 @@ pub fn team_proxy_base(config: &crate::domain::config::CandelaConfig) -> Option<
 mod tests {
     // Explicit imports: this module globs `gpui_kit::*`, so `use super::*` would
     // shadow the builtin `#[test]` attribute.
-    use super::team_proxy_base;
+    use super::{DashboardStore, model_summary, team_proxy_base};
     use crate::domain::config::CandelaConfig;
+
+    fn team_snapshot(
+        calls: u64,
+        cost: f64,
+        spans: usize,
+    ) -> crate::domain::dashboard::TelemetrySnapshot {
+        use crate::domain::usage::{SpanRecord, SpanStatus};
+        use jiff::Timestamp;
+
+        crate::domain::dashboard::TelemetrySnapshot {
+            summary: crate::domain::usage::UsageSummary {
+                total_calls: calls,
+                total_cost_usd: cost,
+                ..Default::default()
+            },
+            models: Vec::new(),
+            spans: (0..spans)
+                .map(|i| SpanRecord {
+                    span_id: format!("s{i}"),
+                    trace_id: format!("t{i}"),
+                    model: "gemini-3.8-flash".to_owned(),
+                    provider: "gemini-oai".to_owned(),
+                    input_tokens: 1,
+                    output_tokens: 1,
+                    total_tokens: 2,
+                    cost_usd: 0.01,
+                    duration_ms: 10.0,
+                    cache_read_tokens: 0,
+                    cache_creation_tokens: 0,
+                    status: SpanStatus::Ok,
+                    timestamp: Timestamp::now(),
+                    name: "chat".to_owned(),
+                    input_content: None,
+                    output_content: None,
+                })
+                .collect(),
+            allowance: Default::default(),
+            team_mode: true,
+        }
+    }
+
+    #[test]
+    fn team_totals_come_from_the_server_not_from_the_span_page() {
+        let store = DashboardStore::seeded(team_snapshot(540, 9.86, 50));
+
+        let summary = store.filtered_summary().expect("a snapshot is present");
+        assert_eq!(
+            summary.total_calls, 540,
+            "the 50 spans are a page, not the range"
+        );
+        assert_eq!(summary.total_cost_usd, 9.86);
+    }
+
+    #[test]
+    fn today_uses_the_day_aggregate_not_the_range_aggregate() {
+        let store = DashboardStore::seeded(team_snapshot(540, 9.86, 50)).with_day(
+            crate::domain::usage::UsageSummary {
+                total_calls: 529,
+                total_cost_usd: 9.83,
+                ..Default::default()
+            },
+            Vec::new(),
+        );
+
+        assert_eq!(store.today_summary().unwrap().total_calls, 529);
+        assert_eq!(
+            store.filtered_summary().unwrap().total_calls,
+            540,
+            "the range card must not follow the day"
+        );
+    }
+
+    #[test]
+    fn a_filtered_model_takes_the_exact_totals_and_a_share_of_the_series() {
+        use crate::domain::usage::{ModelBreakdown, TimeSeriesPoint};
+
+        let mut data = team_snapshot(540, 9.86, 0);
+        data.summary.cost_over_time = vec![TimeSeriesPoint {
+            label: "whole".to_owned(),
+            value: 9.86,
+        }];
+        data.summary.calls_over_time = vec![TimeSeriesPoint {
+            label: "whole".to_owned(),
+            value: 540.0,
+        }];
+        data.models = vec![ModelBreakdown {
+            model: "gemini-3.8-flash".to_owned(),
+            provider: "gemini-oai".to_owned(),
+            call_count: 529,
+            input_tokens: 12_032_000,
+            output_tokens: 68_096,
+            cost_usd: 9.83,
+            avg_latency_ms: 4919.0,
+            input_price_per_million: None,
+            output_price_per_million: None,
+            cache_read_tokens: 0,
+            cache_creation_tokens: 0,
+        }];
+
+        let summary = model_summary(&data, "gemini-3.8-flash");
+        assert_eq!(summary.total_calls, 529);
+        assert_eq!(summary.total_cost_usd, 9.83);
+        assert!((summary.cost_over_time[0].value - 9.83).abs() < 1e-9);
+        assert!((summary.calls_over_time[0].value - 529.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn an_unknown_model_filter_is_empty_rather_than_the_whole_window() {
+        let data = team_snapshot(540, 9.86, 0);
+        assert_eq!(model_summary(&data, "not-in-the-window").total_calls, 0);
+    }
 
     #[test]
     fn team_mode_talks_to_the_local_proxy_not_the_remote() {

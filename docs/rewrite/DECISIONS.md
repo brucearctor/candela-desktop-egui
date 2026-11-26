@@ -395,3 +395,36 @@ onboarding.
 
 Measured: proxy stopped, app launched, `:8181` listening after 2 s, the tray showing
 `● Running :8181`, and `GetDashboardData` answering 200 without any interaction.
+
+## D27 — Team totals come from the server, and Today is the local day
+
+A real team config exposed two wrong numbers that the fixture could not. The
+Dashboard said 50 calls and $0.34; the backend said 540 and $9.86 for the same 7d
+window. The 50/$0.34 came from summing the first `SearchSpans` page, and the page
+was 50 rows because the request sent neither a `time_range` nor a page size.
+
+The fixes, in order of the defect:
+
+- `GetDashboardData` and `SearchSpans` now carry the window the UI claims to show.
+  The server aggregates that window; the charts and cards stop disagreeing.
+- Team totals come from the response's `summary`, not from spans. Only a server
+  aggregate can count calls that did not fit on a page. The per-model filter takes
+  the model row's exact totals and scales the range's series by its share, because
+  the backend returns no per-model series.
+- Today fetches its own window, and that window is the local calendar day. The
+  Flutter app used UTC midnight to match the web dashboard while printing the local
+  date, so at 21:00 in UTC-3 the page said "today" and showed zero. A page whose
+  header is a local date should describe that date.
+- The server sends no cost or token series in this deployment, so those two charts
+  bucket the fetched span page for a shape and scale it to the exact total. The
+  calls chart keeps its existing even spread, labelled as a spread.
+
+One more defect surfaced while verifying: the first dashboard request runs at the
+same instant as the auto-started proxy, so a cold launch painted "connection
+refused" for a whole poll interval. A failed fetch now retries every 2 s, five
+times, and a success resets the count.
+
+Measured on the Azra backend after the fix: Dashboard 7d shows $9.86 / 540 calls /
+13.0M in / 69.1k out; Today shows $9.83 / 529 calls / 12.8M in / 68.1k out, which
+match the backend's answers for those windows. The budget card still reports the
+server's `spent_usd` of $0.00; that is what the backend sends, not a display bug.

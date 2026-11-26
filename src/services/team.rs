@@ -1,10 +1,11 @@
-//! The team backend's budget and grants.
+//! The team backend's usage, spans and allowance.
 //!
-//! Team mode is the only mode with a server-side budget, so this is the only
-//! place an allowance comes from. The RPC is `GetDashboardData` with
-//! `include_budget`, called directly against the configured remote with the
-//! caller's access token; the local proxy does not serve this service.
+//! Team mode is the only mode with server-side aggregates, and it is the only
+//! source of an allowance. The RPCs go to the local CLI proxy, which forwards
+//! them to the configured remote with IAP and user credentials.
 
+use buffa::MessageField;
+use buffa_types::google::protobuf::Timestamp as PbTimestamp;
 use jiff::Timestamp;
 
 use crate::domain::budget::{Allowance, Budget, Grant};
@@ -12,7 +13,7 @@ use crate::domain::series;
 use crate::domain::usage::{
     ModelBreakdown, SpanRecord, SpanStatus, TimeRange, TimeSeriesPoint, UsageSummary,
 };
-use crate::protos::candela::types::BudgetPeriod;
+use crate::protos::candela::types::{BudgetPeriod, PaginationRequest, TimeRange as PbTimeRange};
 use crate::protos::candela::v1::{
     GetDashboardDataRequest, GetDashboardDataResponse, SearchSpansRequest, SearchSpansResponse,
 };
@@ -26,6 +27,7 @@ pub const TRACE_SERVICE: &str = "candela.v1.TraceService";
 pub fn fetch_spans(
     client: &ConnectClient,
     project_id: &str,
+    range: TimeRange,
     now: Timestamp,
 ) -> Result<Vec<SpanRecord>, RpcError> {
     let response: SearchSpansResponse = client.unary(
@@ -33,6 +35,11 @@ pub fn fetch_spans(
         "SearchSpans",
         &SearchSpansRequest {
             project_id: project_id.to_owned(),
+            time_range: MessageField::some(wire_range(range, now)),
+            pagination: MessageField::some(PaginationRequest {
+                page_size: 200,
+                ..Default::default()
+            }),
             // LLM calls only: the Traces table is about model calls, and the
             // server also stores agent, tool and retrieval spans.
             kind: crate::protos::candela::types::SpanKind::Llm.into(),
@@ -41,6 +48,24 @@ pub fn fetch_spans(
     )?;
 
     Ok(spans_from(&response, now))
+}
+
+/// The protobuf half-open window for a range, so the server aggregates the
+/// same window the page claims to show.
+fn wire_range(range: TimeRange, now: Timestamp) -> PbTimeRange {
+    PbTimeRange {
+        start: MessageField::some(pb_timestamp(range.start(now))),
+        end: MessageField::some(pb_timestamp(now)),
+        ..Default::default()
+    }
+}
+
+fn pb_timestamp(at: Timestamp) -> PbTimestamp {
+    PbTimestamp {
+        seconds: at.as_second(),
+        nanos: at.subsec_nanosecond(),
+        ..Default::default()
+    }
 }
 
 pub fn spans_from(response: &SearchSpansResponse, now: Timestamp) -> Vec<SpanRecord> {
@@ -134,6 +159,7 @@ pub fn fetch(
         "GetDashboardData",
         &GetDashboardDataRequest {
             project_id: project_id.to_owned(),
+            time_range: MessageField::some(wire_range(range, now)),
             environment: environment.to_owned(),
             include_budget: true,
             ..Default::default()
@@ -496,7 +522,13 @@ mod tests {
 
         let client = ConnectClient::with_base_url(format!("http://127.0.0.1:{port}"))
             .with_bearer("ya29.team");
-        let spans = fetch_spans(&client, "proj", at("2026-11-25T12:00:00Z")).unwrap();
+        let spans = fetch_spans(
+            &client,
+            "proj",
+            TimeRange::Last7d,
+            at("2026-11-25T12:00:00Z"),
+        )
+        .unwrap();
 
         assert_eq!(spans.len(), 2);
         assert_eq!(spans[0].span_id, "b");
@@ -694,6 +726,85 @@ mod tests {
             allowance.budget.unwrap().period_end,
             at("2026-11-26T12:00:00Z")
         );
+    }
+
+    #[test]
+    fn the_dashboard_request_carries_the_window_it_reports() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let body = response(None).encode_to_vec();
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut head = Vec::new();
+                let mut byte = [0u8; 1];
+                while stream.read(&mut byte).unwrap_or(0) == 1 {
+                    head.push(byte[0]);
+                    if head.ends_with(b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                let head_text = String::from_utf8_lossy(&head).to_string();
+                let length = head_text
+                    .lines()
+                    .find_map(|line| {
+                        line.to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                            .and_then(|value| value.trim().parse::<usize>().ok())
+                    })
+                    .unwrap_or(0);
+                let mut request = vec![0u8; length];
+                if length > 0 {
+                    let _ = stream.read_exact(&mut request);
+                }
+                let _ = tx.send(request);
+
+                let mut reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/proto\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                )
+                .into_bytes();
+                reply.extend_from_slice(&body);
+                let _ = stream.write_all(&reply);
+            }
+        });
+
+        let client = ConnectClient::with_base_url(format!("http://127.0.0.1:{port}"));
+        let now = at("2026-11-26T02:00:00Z");
+        fetch(&client, "proj", "", TimeRange::Last7d, now).unwrap();
+
+        let request = GetDashboardDataRequest::decode_from_slice(&rx.recv().unwrap()).unwrap();
+        let window = request
+            .time_range
+            .as_option()
+            .expect("the server needs a window, or it aggregates its own default");
+        assert_eq!(
+            window.start.as_option().unwrap().seconds,
+            at("2026-11-19T02:00:00Z").as_second()
+        );
+        assert_eq!(window.end.as_option().unwrap().seconds, now.as_second());
+    }
+
+    #[test]
+    fn the_span_search_carries_a_window_and_a_page() {
+        let request = SearchSpansRequest {
+            time_range: MessageField::some(wire_range(
+                TimeRange::Last7d,
+                at("2026-11-26T02:00:00Z"),
+            )),
+            pagination: MessageField::some(PaginationRequest {
+                page_size: 200,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let window = request.time_range.as_option().unwrap();
+        assert_eq!(
+            window.start.as_option().unwrap().seconds,
+            at("2026-11-19T02:00:00Z").as_second()
+        );
+        assert_eq!(request.pagination.as_option().unwrap().page_size, 200);
     }
 
     #[test]

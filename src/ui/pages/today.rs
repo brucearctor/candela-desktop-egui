@@ -15,7 +15,7 @@ use jiff::Timestamp;
 use crate::domain::budget::{Budget, Grant};
 use crate::domain::dashboard::{Dashboard, TelemetrySnapshot};
 use crate::domain::format;
-use crate::domain::usage::{ModelBreakdown, TimeRange, UsageSummary};
+use crate::domain::usage::{ModelBreakdown, UsageSummary};
 use crate::services::local_api::MAX_SPANS;
 use crate::ui::store::DashboardStore;
 use crate::ui::theme;
@@ -152,11 +152,11 @@ fn body(
 
     let data = snapshot.data.clone();
     let store_ref = store.read(cx);
-    // Today is about today, whatever range the Dashboard tab is set to.
-    let summary = store_ref
-        .summary_for(TimeRange::TodayUtc)
-        .unwrap_or_else(|| data.summary.clone());
-    let models = store_ref.models_for(TimeRange::TodayUtc);
+    // Today's own window, whatever range the Dashboard tab is set to. In team
+    // mode this is the server's answer for today, not a slice of the last 50
+    // spans.
+    let summary = store_ref.today_summary().unwrap_or_default();
+    let models = store_ref.today_models();
 
     v_flex()
         .w_full()
@@ -165,7 +165,7 @@ fn body(
             this.child(widgets::error_banner(error.to_string(), cx))
         })
         .child(hero_card(&data, &summary, cx))
-        .child(quick_stats(&summary, &data, cx))
+        .child(quick_stats(&summary, cx))
         .child(budget_detail(&data, cx))
         .when(!models.is_empty(), |this| {
             this.child(widgets::model_table(&models, cx))
@@ -180,14 +180,7 @@ fn body(
 }
 
 fn hero_card(data: &TelemetrySnapshot, summary: &UsageSummary, cx: &App) -> AnyElement {
-    let budget = data.allowance.budget.clone();
-    // The server's own spend figure beats an estimate derived from spans, which
-    // only sees what reached this machine.
-    let spend = budget
-        .as_ref()
-        .map_or(summary.total_cost_usd, |budget| budget.spent_usd);
-
-    let mut left = v_flex()
+    let left = v_flex()
         .flex_1()
         .gap_2()
         .child(widgets::label("TODAY'S SPEND", cx))
@@ -196,40 +189,8 @@ fn hero_card(data: &TelemetrySnapshot, summary: &UsageSummary, cx: &App) -> AnyE
                 .text_3xl()
                 .font_family("monospace")
                 .font_weight(FontWeight::BOLD)
-                .child(format::usd(spend)),
+                .child(format::usd(summary.total_cost_usd)),
         );
-
-    if let Some(budget) = &budget {
-        let fraction = budget.used_fraction();
-        let color = if fraction >= 0.9 {
-            cx.theme().danger
-        } else if fraction >= 0.7 {
-            cx.theme().warning
-        } else {
-            cx.theme().success
-        };
-
-        left = left
-            .child(
-                div()
-                    .h(px(6.))
-                    .w_full()
-                    .rounded_full()
-                    .bg(cx.theme().muted)
-                    .child(
-                        div()
-                            .h(px(6.))
-                            .rounded_full()
-                            .w(relative(fraction as f32))
-                            .bg(color),
-                    ),
-            )
-            .child(div().text_xs().text_color(color).child(format!(
-                "{} of {} daily budget used",
-                format::percent(fraction),
-                format::usd(budget.limit_usd)
-            )));
-    }
 
     // Only draw the remaining box when the backend reported an allowance: a
     // $0.00 "remaining" reads as "you are out of money".
@@ -277,7 +238,7 @@ fn hero_card(data: &TelemetrySnapshot, summary: &UsageSummary, cx: &App) -> AnyE
         .into_any_element()
 }
 
-fn quick_stats(summary: &UsageSummary, data: &TelemetrySnapshot, cx: &App) -> AnyElement {
+fn quick_stats(summary: &UsageSummary, cx: &App) -> AnyElement {
     let palette = theme::Palette::for_mode(cx.theme().mode);
 
     h_flex()
@@ -336,7 +297,6 @@ fn quick_stats(summary: &UsageSummary, data: &TelemetrySnapshot, cx: &App) -> An
                     .into_any_element()
             }),
         )
-        .when(data.allowance.budget.is_none(), |this| this)
         .into_any_element()
 }
 
@@ -429,7 +389,8 @@ fn budget_detail(data: &TelemetrySnapshot, cx: &App) -> AnyElement {
 
 /// The local endpoint returns the newest 200 spans of the last seven days.
 fn local_window_note(data: &TelemetrySnapshot, cx: &App) -> AnyElement {
-    let truncated = data.spans.len() >= MAX_SPANS as usize;
+    // Team totals are server aggregates; only local mode samples a span page.
+    let truncated = !data.team_mode && data.spans.len() >= MAX_SPANS as usize;
 
     div()
         .text_xs()
