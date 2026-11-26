@@ -18,11 +18,19 @@ use crate::ui::store::DashboardStore;
 use crate::ui::widgets;
 use crate::ui::widgets::span_detail::{span_detail, status_badge};
 
+struct ResultsCache {
+    snapshot: usize,
+    query: SearchQuery,
+    results: std::sync::Arc<crate::domain::search::Results>,
+}
+
 pub struct SearchPage {
     store: Entity<DashboardStore>,
     input: Entity<InputState>,
     query: SearchQuery,
     expanded: Option<String>,
+    /// One search per snapshot and query, reused across scroll frames.
+    results_cache: Option<ResultsCache>,
     focus: FocusHandle,
 }
 
@@ -50,6 +58,7 @@ impl SearchPage {
             input,
             query: SearchQuery::default(),
             expanded: None,
+            results_cache: None,
             focus: cx.focus_handle(),
         }
     }
@@ -81,6 +90,28 @@ impl SearchPage {
         cx.notify();
     }
 
+    fn cached_results(&mut self, cx: &App) -> std::sync::Arc<crate::domain::search::Results> {
+        let Some(snapshot) = self.store.read(cx).dashboard().snapshot() else {
+            return std::sync::Arc::new(crate::domain::search::Results::default());
+        };
+        let key = std::sync::Arc::as_ptr(&snapshot.data) as usize;
+
+        if let Some(cache) = &self.results_cache
+            && cache.snapshot == key
+            && cache.query == self.query
+        {
+            return cache.results.clone();
+        }
+
+        let results = std::sync::Arc::new(search(&snapshot.data.spans, &self.query));
+        self.results_cache = Some(ResultsCache {
+            snapshot: key,
+            query: self.query.clone(),
+            results: results.clone(),
+        });
+        results
+    }
+
     pub fn results(&self, cx: &App) -> crate::domain::search::Results {
         let spans = self
             .store
@@ -96,7 +127,7 @@ impl SearchPage {
 
 impl Render for SearchPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let results = self.results(cx);
+        let results = self.cached_results(cx);
         let narrowable = self.query.is_narrowed();
         let expanded = self.expanded.clone();
 
@@ -142,8 +173,8 @@ impl Render for SearchPage {
                             cx,
                         )
                     } else if expanded.is_none() {
-                        let hits = std::sync::Arc::new(results.hits.clone());
-                        let count = hits.len();
+                        let hits = results.clone();
+                        let count = hits.hits.len();
                         // A match label only means something when there was a
                         // query to match.
                         let show_match = !self.query.text.trim().is_empty();
@@ -159,7 +190,7 @@ impl Render for SearchPage {
                                         cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
                                             range
                                                 .map(|index| {
-                                                    this.row(&hits[index], false, show_match, cx)
+                                                    this.row(&hits.hits[index], false, show_match, cx)
                                                 })
                                                 .collect::<Vec<_>>()
                                         }),

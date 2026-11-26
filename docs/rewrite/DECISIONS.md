@@ -481,3 +481,9 @@ Two defects made Traces and Search feel broken:
 After: a 72 s capture of the Traces table has no blank frames (lowest standard
 deviation 0.0868 against a 0.106 median), and the 60 s refresh peaks at 50 ms of
 CPU in a debug build where the old full rebuild cost 130–240 ms.
+
+Filtering and sorting are also cached per snapshot and filter, for both tables, so
+a scroll frame reuses the computed rows instead of copying the span page. Measured
+in the debug build with a synthetic wheel: 60 ticks cost 1.89 s of CPU, about 31 ms
+per frame, against a full 200-row rebuild of 130–240 ms. A release build is the
+number that matters for users; the debug figure is the before/after comparison.

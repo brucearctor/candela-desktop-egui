@@ -21,6 +21,14 @@ use crate::ui::store::DashboardStore;
 use crate::ui::widgets;
 use crate::ui::widgets::span_detail::{latency_color, span_detail, status_badge, status_label};
 
+struct RowsCache {
+    snapshot: usize,
+    filter: Filter,
+    sort: SortColumn,
+    descending: bool,
+    rows: std::sync::Arc<Vec<SpanRecord>>,
+}
+
 pub struct TracesPage {
     store: Entity<DashboardStore>,
     search: Entity<InputState>,
@@ -28,6 +36,9 @@ pub struct TracesPage {
     sort: SortColumn,
     descending: bool,
     expanded: Option<String>,
+    /// Filtering and sorting for one snapshot and one filter, reused across
+    /// frames. Recomputing them per scroll frame copies the whole span page.
+    rows_cache: Option<RowsCache>,
     focus: FocusHandle,
 }
 
@@ -56,6 +67,7 @@ impl TracesPage {
             sort: SortColumn::Time,
             descending: true,
             expanded: None,
+            rows_cache: None,
             focus: cx.focus_handle(),
         }
     }
@@ -75,6 +87,37 @@ impl TracesPage {
 
     pub fn sort(&self) -> (SortColumn, bool) {
         (self.sort, self.descending)
+    }
+
+    fn cached_rows(&mut self, cx: &App) -> std::sync::Arc<Vec<SpanRecord>> {
+        let Some(snapshot) = self.store.read(cx).dashboard().snapshot() else {
+            return std::sync::Arc::new(Vec::new());
+        };
+        let key = std::sync::Arc::as_ptr(&snapshot.data) as usize;
+
+        if let Some(cache) = &self.rows_cache
+            && cache.snapshot == key
+            && cache.filter == self.filter
+            && cache.sort == self.sort
+            && cache.descending == self.descending
+        {
+            return cache.rows.clone();
+        }
+
+        let rows = std::sync::Arc::new(traces::apply(
+            &snapshot.data.spans,
+            &self.filter,
+            self.sort,
+            self.descending,
+        ));
+        self.rows_cache = Some(RowsCache {
+            snapshot: key,
+            filter: self.filter.clone(),
+            sort: self.sort,
+            descending: self.descending,
+            rows: rows.clone(),
+        });
+        rows
     }
 
     pub fn visible_rows(&self, cx: &App) -> Vec<SpanRecord> {
@@ -113,7 +156,7 @@ impl TracesPage {
 
 impl Render for TracesPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let rows = self.visible_rows(cx);
+        let rows = self.cached_rows(cx);
         let data = self
             .store
             .read(cx)
@@ -158,7 +201,7 @@ impl Render for TracesPage {
                 // Collapsed rows have a fixed height, so only the visible slice
                 // is built and painted. The inline detail makes a row taller, so
                 // that state keeps the plain scroll container.
-                let list_rows = std::sync::Arc::new(rows);
+                let list_rows = rows.clone();
                 let count = list_rows.len();
                 v_flex()
                     .flex_1()
