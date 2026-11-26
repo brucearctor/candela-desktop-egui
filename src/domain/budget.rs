@@ -1,8 +1,8 @@
 //! Budget and grant value objects.
 //!
-//! Spend flows through a waterfall: grants are consumed before the recurring
-//! budget. The two are reported separately by the backend, so the UI shows both
-//! bars rather than a single merged total.
+//! Spend flows through a waterfall: the recurring budget first, then grants as
+//! overflow once it is exhausted. The backend reports the two pools separately,
+//! so the UI shows both bars rather than one merged total.
 
 use jiff::{SignedDuration, Timestamp};
 
@@ -11,7 +11,10 @@ pub struct Budget {
     pub limit_usd: f64,
     pub spent_usd: f64,
     pub tokens_used: u64,
-    pub period_end: Timestamp,
+    /// Absent when the server did not send a period anchor. The daily budget
+    /// contract puts the reset at 00:00 UTC, so the UI says that instead of
+    /// inventing a countdown from "now".
+    pub period_end: Option<Timestamp>,
 }
 
 impl Budget {
@@ -40,7 +43,10 @@ impl Budget {
     }
 
     pub fn reset_label(&self, now: Timestamp) -> String {
-        let remaining = self.period_end.duration_since(now);
+        let Some(period_end) = self.period_end else {
+            return "resets daily at 00:00 UTC".to_owned();
+        };
+        let remaining = period_end.duration_since(now);
         if remaining.is_negative() {
             return "resetting".to_owned();
         }
@@ -99,10 +105,18 @@ impl Grant {
 pub struct Allowance {
     pub budget: Option<Budget>,
     pub grants: Vec<Grant>,
+    /// The server's own combined remaining figure, when it sent one. It is
+    /// authoritative: it counts active grants and does not floor the budget at
+    /// zero, which the recomputation below has to do for display.
+    pub server_total_remaining_usd: Option<f64>,
 }
 
 impl Allowance {
     pub fn total_remaining_usd(&self) -> f64 {
+        if let Some(total) = self.server_total_remaining_usd {
+            return total;
+        }
+
         let grant_remaining: f64 = self.grants.iter().map(Grant::remaining_usd).sum();
         self.budget
             .as_ref()
@@ -132,7 +146,7 @@ mod tests {
             limit_usd: limit,
             spent_usd: spent,
             tokens_used: 0,
-            period_end: at("2026-11-26T00:00:00Z"),
+            period_end: Some(at("2026-11-26T00:00:00Z")),
         }
     }
 
@@ -190,6 +204,7 @@ mod tests {
     #[test]
     fn total_remaining_adds_grants_to_budget() {
         let allowance = Allowance {
+            server_total_remaining_usd: None,
             budget: Some(budget(4.0, 10.0)),
             grants: vec![
                 Grant {

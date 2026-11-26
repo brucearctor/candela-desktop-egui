@@ -344,44 +344,7 @@ fn budget_detail(data: &TelemetrySnapshot, cx: &App) -> AnyElement {
                 v_flex()
                     .w_full()
                     .gap_2()
-                    .children(grants.iter().map(|grant| {
-                        h_flex()
-                            .w_full()
-                            .items_center()
-                            .gap_3()
-                            .px_3()
-                            .py_2()
-                            .rounded_md()
-                            .bg(cx.theme().background)
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .text_sm()
-                                    .child(grant.display_label().to_owned()),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(if grant.is_expiring_soon(now) {
-                                        cx.theme().warning
-                                    } else {
-                                        cx.theme().muted_foreground
-                                    })
-                                    .child(match grant.expires_at {
-                                        Some(expires) => {
-                                            format!("expires {}", format::long_date(expires))
-                                        }
-                                        None => "no expiry".to_owned(),
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(cx.theme().success)
-                                    .child(format::usd(grant.remaining_usd())),
-                            )
-                            .into_any_element()
-                    })),
+                    .children(grants.iter().map(|grant| widgets::grant_row(grant, now, cx))),
             )
         })
         .into_any_element()
@@ -448,11 +411,12 @@ mod tests {
     #[test]
     fn a_budget_makes_the_page_non_empty_even_without_calls() {
         let allowance = Allowance {
+            server_total_remaining_usd: None,
             budget: Some(Budget {
                 limit_usd: 10.0,
                 spent_usd: 0.0,
                 tokens_used: 0,
-                period_end: "2026-11-26T00:00:00Z".parse().unwrap(),
+                period_end: Some("2026-11-26T00:00:00Z".parse().unwrap()),
             }),
             grants: Vec::new(),
         };

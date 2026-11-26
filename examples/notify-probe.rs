@@ -11,7 +11,7 @@ fn main() {
         limit_usd: 10.0,
         spent_usd: 8.4,
         tokens_used: 0,
-        period_end: Timestamp::now() + jiff::SignedDuration::from_hours(9),
+        period_end: Some(Timestamp::now() + jiff::SignedDuration::from_hours(9)),
     };
 
     let mut state = AlertState::default();

@@ -84,7 +84,7 @@ mod tests {
             limit_usd: 10.0,
             spent_usd: 8.5,
             tokens_used: 0,
-            period_end: "2026-11-26T00:00:00Z".parse::<Timestamp>().unwrap(),
+            period_end: Some("2026-11-26T00:00:00Z".parse::<Timestamp>().unwrap()),
         }
     }
 

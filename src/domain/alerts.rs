@@ -55,12 +55,16 @@ impl AlertState {
     /// A new period clears the slate first: a fresh day owes the reader a fresh
     /// warning, and carrying yesterday's "already told them" would silence it.
     pub fn evaluate(&mut self, budget: &Budget) -> Vec<Threshold> {
-        if self.period_end != Some(budget.period_end) {
-            self.period_end = Some(budget.period_end);
+        if self.period_end != budget.period_end {
+            self.period_end = budget.period_end;
             self.fired.clear();
         }
 
         let used = budget.used_fraction();
+        // A threshold that is no longer met must re-arm. This is the de-dup key
+        // when the server sends no period anchor, and it also catches a limit
+        // raised mid-period.
+        self.fired.retain(|threshold| used >= threshold.fraction());
         let mut due = Vec::new();
 
         for threshold in [Threshold::NearLimit, Threshold::Exhausted] {
@@ -94,7 +98,7 @@ mod tests {
             limit_usd: limit,
             spent_usd: spent,
             tokens_used: 0,
-            period_end: at("2026-11-26T00:00:00Z"),
+            period_end: Some(at("2026-11-26T00:00:00Z")),
         }
     }
 
@@ -136,13 +140,38 @@ mod tests {
     }
 
     #[test]
+    fn an_unanchored_period_de_dups_and_rearms_only_when_spend_drops() {
+        let unanchored = |spent: f64| Budget {
+            limit_usd: 10.0,
+            spent_usd: spent,
+            tokens_used: 0,
+            period_end: None,
+        };
+
+        let mut state = AlertState::default();
+        assert_eq!(state.evaluate(&unanchored(8.5)), [Threshold::NearLimit]);
+        assert_eq!(
+            state.evaluate(&unanchored(8.6)),
+            [],
+            "without a server anchor, the same crossing must still stay quiet"
+        );
+
+        assert!(state.evaluate(&unanchored(7.0)).is_empty());
+        assert_eq!(
+            state.evaluate(&unanchored(8.5)),
+            [Threshold::NearLimit],
+            "spend below the threshold re-arms it"
+        );
+    }
+
+    #[test]
     fn a_new_period_re_arms_both_thresholds() {
         let mut state = AlertState::default();
         state.evaluate(&budget(10.0, 10.0));
         assert_eq!(state.fired().len(), 2);
 
         let next_day = Budget {
-            period_end: at("2026-11-27T00:00:00Z"),
+            period_end: Some(at("2026-11-27T00:00:00Z")),
             ..budget(9.0, 10.0)
         };
         assert_eq!(state.evaluate(&next_day), [Threshold::NearLimit]);

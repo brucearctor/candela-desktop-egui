@@ -11,7 +11,7 @@ fn budget(spent: f64, limit: f64, period_end: &str) -> Budget {
         limit_usd: limit,
         spent_usd: spent,
         tokens_used: 0,
-        period_end: period_end.parse().unwrap(),
+        period_end: Some(period_end.parse().unwrap()),
     }
 }
 
@@ -20,6 +20,7 @@ fn snapshot(budget: Option<Budget>) -> TelemetrySnapshot {
         allowance: Allowance {
             budget,
             grants: Vec::new(),
+            server_total_remaining_usd: None,
         },
         ..TelemetrySnapshot::default()
     }

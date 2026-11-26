@@ -13,6 +13,7 @@ use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::domain::budget::Grant;
 use crate::domain::dashboard::TelemetryError;
 use crate::domain::format;
 use crate::domain::series;
@@ -481,6 +482,81 @@ pub fn budget_bar(
         .into_any_element()
 }
 
+pub struct GrantLine {
+    pub title: String,
+    pub amounts: String,
+    pub subtitle: String,
+    pub fraction: f32,
+    pub expiring_soon: bool,
+}
+
+/// The data half of a grant row, so the visible strings are testable.
+pub fn grant_line(grant: &Grant, now: jiff::Timestamp) -> GrantLine {
+    let mut subtitle = match grant.expires_at {
+        Some(expires) => format!("expires {}", format::long_date(expires)),
+        None => "no expiry".to_owned(),
+    };
+    if !grant.granted_by.is_empty() {
+        subtitle = format!("{subtitle} · by {}", grant.granted_by);
+    }
+
+    GrantLine {
+        title: grant.display_label().to_owned(),
+        amounts: format!(
+            "{} / {} · {}",
+            format::usd(grant.spent_usd),
+            format::usd(grant.amount_usd),
+            format::percent(grant.used_fraction())
+        ),
+        subtitle,
+        fraction: grant.used_fraction() as f32,
+        expiring_soon: grant.is_expiring_soon(now),
+    }
+}
+
+/// One grant with its own waterfall bar and spend against its cap.
+pub fn grant_row(grant: &Grant, now: jiff::Timestamp, cx: &App) -> AnyElement {
+    let line = grant_line(grant, now);
+
+    v_flex()
+        .w_full()
+        .gap_1()
+        .px_3()
+        .py_2()
+        .rounded_md()
+        .bg(cx.theme().background)
+        .child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .gap_2()
+                .child(div().flex_1().text_sm().child(line.title))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_family("monospace")
+                        .text_color(cx.theme().muted_foreground)
+                        .child(line.amounts),
+                ),
+        )
+        .child(
+            Progress::new(ElementId::Name(format!("grant-{}", grant.id).into()))
+                .value(line.fraction * 100.0)
+                .w_full(),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(if line.expiring_soon {
+                    cx.theme().warning
+                } else {
+                    cx.theme().muted_foreground
+                })
+                .child(line.subtitle),
+        )
+        .into_any_element()
+}
+
 pub fn chart_colors(cx: &App) -> (Hsla, Hsla, Hsla) {
     let palette = theme::Palette::for_mode(cx.theme().mode);
     (
@@ -492,9 +568,10 @@ pub fn chart_colors(cx: &App) -> (Hsla, Hsla, Hsla) {
 
 #[cfg(test)]
 mod tests {
+
     // Explicit import: this module globs `gpui_kit::*`, and `use super::*` would
     // re-import GPUI's `test` macro over the builtin attribute.
-    use super::format_axis;
+    use super::{format_axis, grant_line};
 
     #[test]
     fn axis_labels_switch_scale() {
@@ -503,5 +580,23 @@ mod tests {
         assert_eq!(format_axis(1_500.0), "1.5k");
         assert_eq!(format_axis(2_500_000.0), "2.5M");
         assert_eq!(format_axis(0.25), "0.25");
+    }
+
+    #[test]
+    fn a_grant_row_states_its_spend_against_its_cap() {
+        let grant = crate::domain::budget::Grant {
+            id: "g1".to_owned(),
+            amount_usd: 5.0,
+            spent_usd: 0.5,
+            reason: "Onboarding bonus".to_owned(),
+            granted_by: "admin@example.com".to_owned(),
+            expires_at: None,
+        };
+
+        let line = grant_line(&grant, jiff::Timestamp::now());
+        assert_eq!(line.title, "Onboarding bonus");
+        assert_eq!(line.amounts, "$0.5000 / $5.00 · 10%");
+        assert_eq!(line.subtitle, "no expiry · by admin@example.com");
+        assert!(!line.expiring_soon);
     }
 }

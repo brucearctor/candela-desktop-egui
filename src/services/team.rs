@@ -217,7 +217,7 @@ pub fn dashboard_from(
         empty: summary.total_calls == 0 && models.is_empty(),
         summary,
         models,
-        allowance: allowance_from(response, now),
+        allowance: allowance_from(response),
     }
 }
 
@@ -262,40 +262,16 @@ fn spread_calls(total: u64, range: TimeRange, now: Timestamp) -> Vec<TimeSeriesP
         .collect()
 }
 
-/// Fetches the allowance for this user.
-///
-/// `environment` is `"global"` for a team-wide view and empty for the caller's
-/// own budget, matching what the server expects.
-pub fn fetch_allowance(
-    client: &ConnectClient,
-    project_id: &str,
-    environment: &str,
-    now: Timestamp,
-) -> Result<Option<Allowance>, RpcError> {
-    let response: GetDashboardDataResponse = client.unary(
-        SERVICE,
-        "GetDashboardData",
-        &GetDashboardDataRequest {
-            project_id: project_id.to_owned(),
-            environment: environment.to_owned(),
-            include_budget: true,
-            ..Default::default()
-        },
-    )?;
-
-    Ok(allowance_from(&response, now))
-}
-
 /// Maps a response into domain budget values. `None` when the server did not
 /// include a budget context: that is "no budget", not "zero budget".
-pub fn allowance_from(response: &GetDashboardDataResponse, now: Timestamp) -> Option<Allowance> {
+pub fn allowance_from(response: &GetDashboardDataResponse) -> Option<Allowance> {
     let context = response.budget_context.as_option()?;
 
     let budget = context.budget.as_option().map(|raw| Budget {
         limit_usd: raw.limit_usd,
         spent_usd: raw.spent_usd,
         tokens_used: u64::try_from(raw.tokens_used).unwrap_or(0),
-        period_end: period_end(&raw.period_key, raw.period_type.as_known(), now),
+        period_end: period_end(&raw.period_key, raw.period_type.as_known()),
     });
 
     let grants = context
@@ -309,11 +285,21 @@ pub fn allowance_from(response: &GetDashboardDataResponse, now: Timestamp) -> Op
             granted_by: raw.granted_by.clone(),
             // The wire type carries no expiry, so a grant is treated as
             // unexpiring rather than given an invented deadline.
-            expires_at: None,
+            expires_at: raw
+                .expires_at
+                .as_option()
+                .and_then(|time| Timestamp::new(time.seconds, time.nanos).ok()),
         })
         .collect();
 
-    Some(Allowance { budget, grants })
+    let total = context.total_remaining_usd;
+    let server_total_remaining_usd = total.is_finite().then(|| total.clamp(0.0, 1e9));
+
+    Some(Allowance {
+        budget,
+        grants,
+        server_total_remaining_usd,
+    })
 }
 
 /// Turns `period_key` into the moment the period resets.
@@ -321,22 +307,20 @@ pub fn allowance_from(response: &GetDashboardDataResponse, now: Timestamp) -> Op
 /// A daily budget keyed `2026-11-25` resets at the next UTC midnight. An
 /// unexpected key falls back to a day from now, which keeps the countdown honest
 /// rather than displaying a reset in the past.
-fn period_end(period_key: &str, period: Option<BudgetPeriod>, now: Timestamp) -> Timestamp {
-    if period == Some(BudgetPeriod::Daily)
-        && let Ok(date) = period_key.parse::<jiff::civil::Date>()
-    {
-        if let Ok(tomorrow) = date.tomorrow()
-            && let Ok(midnight) = tomorrow
-                .at(0, 0, 0, 0)
-                .to_zoned_datetime(jiff::tz::TimeZone::UTC)
-        {
-            return midnight.timestamp();
-        }
-
-        return now + jiff::SignedDuration::from_hours(24);
+fn period_end(period_key: &str, period: Option<BudgetPeriod>) -> Option<Timestamp> {
+    if period != Some(BudgetPeriod::Daily) {
+        return None;
     }
 
-    now + jiff::SignedDuration::from_hours(24)
+    let date = period_key.parse::<jiff::civil::Date>().ok()?;
+    let midnight = date
+        .tomorrow()
+        .ok()?
+        .at(0, 0, 0, 0)
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+        .ok()?;
+
+    Some(midnight.timestamp())
 }
 
 #[cfg(test)]
@@ -671,7 +655,7 @@ mod tests {
 
     #[test]
     fn a_budget_and_its_grants_map_to_domain_values() {
-        let allowance = allowance_from(&response(Some(context())), at("2026-11-25T12:00:00Z"))
+        let allowance = allowance_from(&response(Some(context())))
             .expect("budget context present");
 
         let budget = allowance.budget.unwrap();
@@ -680,7 +664,7 @@ mod tests {
         assert_eq!(budget.tokens_used, 120_000);
         assert_eq!(
             budget.period_end,
-            at("2026-11-26T00:00:00Z"),
+            Some(at("2026-11-26T00:00:00Z")),
             "a daily budget keyed 2026-11-25 resets at the next UTC midnight"
         );
 
@@ -688,13 +672,13 @@ mod tests {
         let grant = &allowance.grants[0];
         assert_eq!(grant.display_label(), "Onboarding bonus");
         assert_eq!(grant.remaining_usd(), 4.5);
-        assert_eq!(grant.expires_at, None, "the wire type carries no expiry");
+        assert_eq!(grant.expires_at, None, "this fixture sends no expiry");
     }
 
     #[test]
     fn a_missing_context_means_no_budget_not_zero_budget() {
         assert_eq!(
-            allowance_from(&response(None), at("2026-11-25T12:00:00Z")),
+            allowance_from(&response(None)),
             None
         );
     }
@@ -705,14 +689,18 @@ mod tests {
         context.budget = MessageField::none();
 
         let allowance =
-            allowance_from(&response(Some(context)), at("2026-11-25T12:00:00Z")).unwrap();
+            allowance_from(&response(Some(context))).unwrap();
         assert!(allowance.budget.is_none());
         assert_eq!(allowance.grants.len(), 1);
-        assert_eq!(allowance.total_remaining_usd(), 4.5);
+        assert_eq!(
+            allowance.total_remaining_usd(),
+            17.0,
+            "the server total still wins when the context carries no budget"
+        );
     }
 
     #[test]
-    fn an_unexpected_period_key_falls_back_to_a_day_from_now() {
+    fn an_unparseable_period_key_leaves_the_reset_unanchored() {
         let mut context = context();
         context.budget = MessageField::some(UserBudget {
             period_key: "sometime".into(),
@@ -720,12 +708,43 @@ mod tests {
             ..Default::default()
         });
 
-        let now = at("2026-11-25T12:00:00Z");
-        let allowance = allowance_from(&response(Some(context)), now).unwrap();
+        let allowance = allowance_from(&response(Some(context))).unwrap();
         assert_eq!(
             allowance.budget.unwrap().period_end,
-            at("2026-11-26T12:00:00Z")
+            None,
+            "an invented reset time is worse than saying the rule"
         );
+    }
+
+    #[test]
+    fn a_grant_expiry_on_the_wire_reaches_the_domain() {
+        let mut context = context();
+        context.active_grants[0].expires_at = MessageField::some(PbTimestamp {
+            seconds: at("2026-12-01T00:00:00Z").as_second(),
+            nanos: 0,
+            ..Default::default()
+        });
+
+        let grant = &allowance_from(&response(Some(context))).unwrap().grants[0];
+        assert_eq!(grant.expires_at, Some(at("2026-12-01T00:00:00Z")));
+    }
+
+    #[test]
+    fn the_servers_remaining_total_wins_over_recomputation() {
+        let mut context = context();
+        context.total_remaining_usd = 9.99;
+
+        let allowance = allowance_from(&response(Some(context))).unwrap();
+        assert_eq!(allowance.total_remaining_usd(), 9.99);
+    }
+
+    #[test]
+    fn a_negative_remaining_total_is_clamped_to_zero() {
+        let mut context = context();
+        context.total_remaining_usd = -3.0;
+
+        let allowance = allowance_from(&response(Some(context))).unwrap();
+        assert_eq!(allowance.total_remaining_usd(), 0.0);
     }
 
     #[test]
@@ -808,70 +827,6 @@ mod tests {
     }
 
     #[test]
-    fn the_rpc_round_trips_over_http() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let body = response(Some(context())).encode_to_vec();
-
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            if let Ok((mut stream, _)) = listener.accept() {
-                let mut head = Vec::new();
-                let mut byte = [0u8; 1];
-                while stream.read(&mut byte).unwrap_or(0) == 1 {
-                    head.push(byte[0]);
-                    if head.ends_with(b"\r\n\r\n") {
-                        break;
-                    }
-                }
-                let head_text = String::from_utf8_lossy(&head).to_string();
-                let length = head_text
-                    .lines()
-                    .find_map(|line| {
-                        line.to_ascii_lowercase()
-                            .strip_prefix("content-length:")
-                            .and_then(|value| value.trim().parse::<usize>().ok())
-                    })
-                    .unwrap_or(0);
-                let mut request = vec![0u8; length];
-                if length > 0 {
-                    let _ = stream.read_exact(&mut request);
-                }
-                let _ = tx.send((head_text, request));
-
-                let mut reply = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/proto\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    body.len()
-                )
-                .into_bytes();
-                reply.extend_from_slice(&body);
-                let _ = stream.write_all(&reply);
-            }
-        });
-
-        let client = ConnectClient::with_base_url(format!("http://127.0.0.1:{port}"))
-            .with_bearer("ya29.test");
-        let allowance = fetch_allowance(&client, "proj", "", at("2026-11-25T12:00:00Z"))
-            .unwrap()
-            .expect("budget present");
-
-        assert_eq!(allowance.budget.unwrap().spent_usd, 7.5);
-        assert_eq!(allowance.grants.len(), 1);
-
-        let (head, body) = rx.recv().unwrap();
-        assert!(
-            head.starts_with("POST /candela.v1.DashboardService/GetDashboardData"),
-            "{head}"
-        );
-        assert!(
-            head.to_lowercase()
-                .contains("authorization: bearer ya29.test"),
-            "team mode must carry the access token: {head}"
-        );
-        assert!(!body.is_empty(), "the request must encode include_budget");
-    }
-
-    #[test]
     fn fetch_maps_usage_models_and_budget_in_one_round_trip() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -946,7 +901,16 @@ mod tests {
         });
 
         let client = ConnectClient::with_base_url(format!("http://127.0.0.1:{port}"));
-        let error = fetch_allowance(&client, "proj", "", at("2026-11-25T12:00:00Z")).unwrap_err();
+        let error = match fetch(
+            &client,
+            "proj",
+            "",
+            TimeRange::Last7d,
+            at("2026-11-25T12:00:00Z"),
+        ) {
+            Ok(_) => panic!("a 401 must not look like an empty budget"),
+            Err(error) => error,
+        };
         assert_eq!(error, RpcError::AuthExpired);
     }
 }
