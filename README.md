@@ -101,6 +101,20 @@ registers with the desktop's `StatusNotifierWatcher`.
 `scripts/fake-proxy.py` serves the local trace endpoint with realistic spans, so
 every page can be built and screenshotted without a proxy or real traffic.
 
+## Benchmark
+
+`bench/bench.sh` measures a desktop build end to end: cold start to first mapped
+window, settled RSS, idle CPU, binary size, and the CPU cost of scrolling. Run it
+against a Flutter bundle and against this binary on the same machine to compare.
+
+```bash
+bench/bench.sh target/release/candela-desktop
+```
+
+The script isolates each launch from a running instance, copies the config, and
+never touches the real proxy. It needs Hyprland, `grim`, ImageMagick and uinput
+access. `bench/README.md` records the method and the latest numbers.
+
 ## Relationships
 
 - [`candela`](https://github.com/candelahq/candela) — the CLI and proxy this app reads
