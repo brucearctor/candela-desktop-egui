@@ -179,7 +179,6 @@ fn body(
         .into_any_element()
 }
 
-/// Today's spend as the headline, with the remaining allowance beside it.
 fn hero_card(data: &TelemetrySnapshot, summary: &UsageSummary, cx: &App) -> AnyElement {
     let budget = data.allowance.budget.clone();
     // The server's own spend figure beats an estimate derived from spans, which
@@ -232,8 +231,8 @@ fn hero_card(data: &TelemetrySnapshot, summary: &UsageSummary, cx: &App) -> AnyE
             )));
     }
 
-    // Flutter only drew the remaining box when the backend reported an
-    // allowance. A $0.00 "remaining" reads as "you are out of money".
+    // Only draw the remaining box when the backend reported an allowance: a
+    // $0.00 "remaining" reads as "you are out of money".
     let has_allowance = data.allowance.budget.is_some() || !data.allowance.grants.is_empty();
 
     widgets::panel(cx)
@@ -278,7 +277,6 @@ fn hero_card(data: &TelemetrySnapshot, summary: &UsageSummary, cx: &App) -> AnyE
         .into_any_element()
 }
 
-/// Four small counters under the hero.
 fn quick_stats(summary: &UsageSummary, data: &TelemetrySnapshot, cx: &App) -> AnyElement {
     let palette = theme::Palette::for_mode(cx.theme().mode);
 
@@ -449,7 +447,6 @@ pub fn is_empty(summary: &UsageSummary, data: &TelemetrySnapshot) -> bool {
     summary.total_calls == 0 && data.allowance.budget.is_none()
 }
 
-/// Model rows, kept for a future filter on this page.
 pub fn models_of(data: &TelemetrySnapshot) -> &[ModelBreakdown] {
     &data.models
 }

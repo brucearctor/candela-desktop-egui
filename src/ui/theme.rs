@@ -29,7 +29,6 @@ pub struct Palette {
     pub warning: u32,
     pub error: u32,
     pub info: u32,
-    /// Metric colours for the charts: cost, tokens, calls.
     pub chart_cost: u32,
     pub chart_tokens: u32,
     pub chart_calls: u32,
@@ -89,7 +88,7 @@ impl Palette {
         }
     }
 
-    /// Reads a token by name. Used by the palette test, not by rendering code.
+    /// Test-only.
     pub fn get(self, token: Token) -> u32 {
         match token {
             Token::Background => self.bg_primary,
@@ -246,7 +245,6 @@ mod tests {
     fn light_mode_keeps_the_hue_but_darkens_the_brand_for_contrast() {
         let dark = DARK.accent;
         let light = LIGHT.accent;
-        // Same family of warm orange: red channeldominant, blue smallest, in both.
         for value in [dark, light] {
             let r = (value >> 16) & 0xff;
             let g = (value >> 8) & 0xff;

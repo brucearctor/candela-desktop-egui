@@ -1,5 +1,3 @@
-//! Generates protobuf message types from the vendored `.proto` files.
-//!
 //! Messages only: the Connect transport in `services::rpc` is written by hand on
 //! purpose. Generated stubs would pull in an async runtime this app does not
 //! have, while unary Connect is a POST with a body.

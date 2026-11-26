@@ -21,8 +21,6 @@ use crate::services::rpc::{ConnectClient, RpcError};
 pub const SERVICE: &str = "candela.v1.DashboardService";
 pub const TRACE_SERVICE: &str = "candela.v1.TraceService";
 
-/// Fetches the team's own LLM spans.
-///
 /// A separate RPC because the dashboard response carries aggregates, not spans:
 /// totals cannot be turned back into rows without inventing them.
 pub fn fetch_spans(
@@ -45,7 +43,6 @@ pub fn fetch_spans(
     Ok(spans_from(&response, now))
 }
 
-/// Maps wire spans into domain rows, newest first.
 pub fn spans_from(response: &SearchSpansResponse, now: Timestamp) -> Vec<SpanRecord> {
     let mut spans: Vec<SpanRecord> = response
         .spans
@@ -98,8 +95,7 @@ pub fn spans_from(response: &SearchSpansResponse, now: Timestamp) -> Vec<SpanRec
     spans
 }
 
-/// Milliseconds, preferring the span's own duration and falling back to the
-/// difference between its timestamps.
+/// Milliseconds, preferring the span's own duration over its timestamps.
 fn duration_ms(raw: &crate::protos::candela::types::Span) -> f64 {
     if let Some(duration) = raw.duration.as_option() {
         return (duration.seconds as f64 * 1_000.0) + (duration.nanos as f64 / 1_000_000.0);
@@ -115,12 +111,10 @@ fn duration_ms(raw: &crate::protos::candela::types::Span) -> f64 {
     }
 }
 
-/// What the team backend reports for a window.
 pub struct TeamDashboard {
     pub summary: UsageSummary,
     pub models: Vec<ModelBreakdown>,
     pub allowance: Option<Allowance>,
-    /// True when the server reported no usage at all.
     pub empty: bool,
 }
 
@@ -149,7 +143,6 @@ pub fn fetch(
     Ok(dashboard_from(&response, range, now))
 }
 
-/// Maps a response into domain values.
 pub fn dashboard_from(
     response: &GetDashboardDataResponse,
     range: TimeRange,
@@ -183,10 +176,9 @@ pub fn dashboard_from(
             avg_latency_ms: raw.avg_latency_ms,
             cost_over_time: points(&raw.cost_over_time, range),
             tokens_over_time: points(&raw.tokens_over_time, range),
-            // The response carries no per-call series. Flutter spread the call
-            // total across the window to draw this chart; the same shape is kept
-            // so the dashboard has three panels, and the spread is labelled as a
-            // spread in the UI rather than passed off as measurements.
+            // The response carries no per-call series. The total is spread across
+            // the window and labelled as a spread in the UI rather than passed off
+            // as measurements.
             calls_over_time: spread_calls(count(raw.total_llm_calls), range, now),
         },
         None => UsageSummary {
@@ -207,7 +199,6 @@ fn count(value: i64) -> u64 {
     u64::try_from(value).unwrap_or(0)
 }
 
-/// Maps server points, labelling each by the window it belongs to.
 fn points(
     raw: &[crate::protos::candela::v1::TimeSeriesPoint],
     range: TimeRange,
@@ -228,7 +219,6 @@ fn points(
         .collect()
 }
 
-/// Evenly distributes a call total across the window's buckets.
 fn spread_calls(total: u64, range: TimeRange, now: Timestamp) -> Vec<TimeSeriesPoint> {
     let buckets = series::bucket_count(range);
     let width = series::bucket_width_ms(range);
@@ -462,7 +452,6 @@ mod tests {
         assert_eq!(span.duration_ms, 0.0);
     }
 
-    /// The span RPC over real HTTP and real protobuf, as the team backend sends it.
     #[test]
     fn fetch_spans_round_trips_over_http() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -591,7 +580,6 @@ mod tests {
 
         assert_eq!(dashboard.summary.cost_over_time.len(), 2);
         assert_eq!(dashboard.summary.cost_over_time[1].value, 2.0);
-        // Labels are the window's own, so the chart axis matches the range.
         assert!(!dashboard.summary.cost_over_time[0].label.is_empty());
         assert_eq!(dashboard.summary.tokens_over_time[0].value, 1_400.0);
     }
@@ -708,8 +696,6 @@ mod tests {
         );
     }
 
-    /// The full path over real HTTP with real protobuf: the client sends
-    /// `GetDashboardData` with `include_budget`, and decodes the budget back.
     #[test]
     fn the_rpc_round_trips_over_http() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -774,8 +760,6 @@ mod tests {
         assert!(!body.is_empty(), "the request must encode include_budget");
     }
 
-    /// The whole team path over real HTTP and real protobuf: usage, models and
-    /// budget arrive in one response, the way the server sends them.
     #[test]
     fn fetch_maps_usage_models_and_budget_in_one_round_trip() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();

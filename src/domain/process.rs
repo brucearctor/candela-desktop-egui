@@ -8,7 +8,6 @@ use std::collections::VecDeque;
 
 use jiff::Timestamp;
 
-/// How many log lines one process keeps.
 pub const MAX_LOG_LINES: usize = 50;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -36,19 +35,16 @@ impl ProcessState {
         }
     }
 
-    /// Whether the row should offer Start, Stop, or neither.
     pub fn is_transitioning(self) -> bool {
         matches!(self, Self::Detecting | Self::Starting | Self::Stopping)
     }
 }
 
-/// The runtimes the card can show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RuntimeKind {
     Ollama,
     Vllm,
     LmStudio,
-    /// The `candela` proxy itself.
     Proxy,
 }
 
@@ -85,8 +81,6 @@ impl RuntimeKind {
         }
     }
 
-    /// The executable to run, or `None` for runtimes this app cannot start.
-    ///
     /// LM Studio is a GUI application with its own server toggle: shelling out
     /// from here would spawn nothing and report a failure the user cannot act on.
     pub fn binary(self) -> Option<&'static str> {
@@ -116,7 +110,6 @@ impl RuntimeKind {
         }
     }
 
-    /// Where a healthy instance answers.
     pub fn health_url(self, port: u16) -> String {
         match self {
             Self::Ollama => format!("http://localhost:{port}/api/tags"),
@@ -159,7 +152,6 @@ impl ManagedProcess {
         }
     }
 
-    /// Appends a line, dropping the oldest past [`MAX_LOG_LINES`].
     pub fn push_log(&mut self, line: impl Into<String>) {
         if self.log.len() == MAX_LOG_LINES {
             self.log.pop_front();
@@ -167,7 +159,6 @@ impl ManagedProcess {
         self.log.push_back(line.into());
     }
 
-    /// How many lines were dropped, so a reader knows the log is a window.
     pub fn is_truncated(&self) -> bool {
         self.log.len() == MAX_LOG_LINES
     }
@@ -177,7 +168,6 @@ impl ManagedProcess {
             .map(|started| now.duration_since(started).as_secs().max(0))
     }
 
-    /// `3h 12m`, `4m`, `9s`, or empty when not running.
     pub fn uptime_label(&self, now: Timestamp) -> String {
         let Some(secs) = self.uptime_secs(now) else {
             return String::new();
@@ -205,9 +195,6 @@ impl ManagedProcess {
     }
 }
 
-/// The processes the card shows, built from the configured providers plus the
-/// proxy.
-///
 /// Only runtimes the config names are listed: a reader who never enabled vLLM
 /// does not need a row telling them vLLM is missing.
 pub fn for_config(
@@ -239,8 +226,6 @@ pub fn for_config(
     out
 }
 
-/// Whether launch should start the proxy without being asked.
-///
 /// The Flutter app did this when `auto_start_proxy` was true, the proxy was
 /// installed, and it was not already running. A proxy someone else started is
 /// reported running, so this never starts a second one.
@@ -248,8 +233,6 @@ pub fn should_auto_start_proxy(configured: bool, state: ProcessState, installed:
     configured && installed && state == ProcessState::Stopped
 }
 
-/// The runtimes Start All should start: every stopped one.
-///
 /// Mirrors the Flutter tray. A stopped row is by definition installed, because
 /// detection turns an absent binary into `NotInstalled`, so there is no separate
 /// install probe here.
@@ -260,8 +243,6 @@ pub fn start_all_targets(rows: &[&ManagedProcess]) -> Vec<RuntimeKind> {
         .collect()
 }
 
-/// The runtimes Stop All should stop: running, starting, or errored.
-///
 /// Errored rows are included because the process may well be alive with a failed
 /// health probe, and the Flutter tray stopped them for the same reason. Whether
 /// this app may actually kill one is a separate rule: it only stops processes it

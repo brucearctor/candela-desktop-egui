@@ -260,7 +260,6 @@ impl Paths {
     }
 }
 
-/// Joins a path onto a base without touching the filesystem.
 pub fn join(base: &Path, child: &str) -> PathBuf {
     base.join(child)
 }

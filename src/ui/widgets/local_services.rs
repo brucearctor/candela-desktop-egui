@@ -11,7 +11,6 @@ use jiff::Timestamp;
 use crate::domain::process::{ManagedProcess, ProcessState};
 use crate::ui::process_store::ProcessStore;
 
-/// Nothing to show when there is nothing to manage.
 pub fn local_services(store: &Entity<ProcessStore>, cx: &App) -> AnyElement {
     if store.read(cx).rows().is_empty() {
         return div().into_any_element();

@@ -46,10 +46,6 @@ impl LocalApi {
         }
     }
 
-    /// The most recent spans the sidecar holds.
-    ///
-    /// `limit` is clamped to [`MAX_SPANS`] locally so the UI can ask for what it
-    /// wants without knowing the server cap.
     pub fn fetch_spans(&self, limit: u16) -> Result<Vec<SpanRecord>, TelemetryError> {
         let limit = limit.min(MAX_SPANS);
         let url = format!("{}/_local/api/traces?limit={limit}", self.base_url);
@@ -83,8 +79,6 @@ impl LocalApi {
     }
 }
 
-/// `authExpired` is decided by the request that carries a token, which the local
-/// endpoint does not have. Kept in one place so team mode can widen it.
 fn unreachable_message(error: &ureq::Error) -> String {
     match error {
         ureq::Error::StatusCode(code) => format!("the proxy answered {code}"),
@@ -143,8 +137,6 @@ fn tokens(value: i64) -> u64 {
     u64::try_from(value).unwrap_or(0)
 }
 
-/// Parses the envelope into domain spans. Kept free of IO: a captured response
-/// body is a test fixture.
 pub fn parse_spans(body: &str) -> Result<ParsedSpans, String> {
     let envelope: TracesEnvelope =
         serde_json::from_str(body).map_err(|error| format!("unreadable trace payload: {error}"))?;
@@ -192,11 +184,6 @@ pub fn parse_spans(body: &str) -> Result<ParsedSpans, String> {
     Ok(parsed)
 }
 
-/// Builds the dashboard snapshot for a window from raw spans.
-///
-/// Lives here, next to the fetch, because the filtering and the aggregation are
-/// the same decision: a span outside the window must not reach either the
-/// summary or the table.
 pub fn snapshot_from_spans(
     mut spans: Vec<SpanRecord>,
     range: TimeRange,
@@ -247,7 +234,6 @@ mod tests {
         s.parse().unwrap()
     }
 
-    /// Serves one canned HTTP response on a throwaway port.
     fn serve_once(body: &'static str, content_type: &'static str) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -328,7 +314,6 @@ mod tests {
 
     #[test]
     fn a_refused_connection_is_unreachable_not_a_panic() {
-        // Port 1 is never a warm candela proxy.
         let error = LocalApi::with_base_url("http://127.0.0.1:1")
             .fetch_spans(50)
             .unwrap_err();

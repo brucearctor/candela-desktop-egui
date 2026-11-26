@@ -1,9 +1,8 @@
 //! Checking the releases feed for a newer version.
 //!
-//! The check reads one GitHub release and compares its tag with the running
-//! version. A failed check is reported, never fatal: an app that refuses to open
-//! because GitHub is unreachable is worse than an app that cannot tell you about
-//! an update.
+//! A failed check is reported, never fatal: an app that refuses to open because
+//! GitHub is unreachable is worse than an app that cannot tell you about an
+//! update.
 
 use jiff::Timestamp;
 
@@ -11,23 +10,18 @@ use crate::domain::update::{InstallChannel, UpdateStatus};
 use crate::domain::version;
 use crate::services::brew;
 
-/// The public releases feed for this app.
 pub const RELEASE_FEED: &str =
     "https://api.github.com/repos/candelahq/candela-desktop/releases/latest";
 
 const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// What one check found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Check {
     pub status: UpdateStatus,
-    /// The version the feed advertised, when it named one.
     pub latest: Option<String>,
-    /// Why the check failed, for the UI to show instead of a bare "error".
     pub error: Option<String>,
 }
 
-/// Asks the feed whether `current` is behind.
 pub fn check(feed: &str, current: &str) -> Check {
     let config = ureq::Agent::config_builder()
         .timeout_global(Some(TIMEOUT))
@@ -71,7 +65,6 @@ pub fn check(feed: &str, current: &str) -> Check {
     }
 }
 
-/// Compares an advertised tag with the running version.
 pub fn evaluate(tag: &str, current: &str) -> Check {
     let latest = version::clean(tag);
 
@@ -90,7 +83,6 @@ pub fn evaluate(tag: &str, current: &str) -> Check {
     }
 }
 
-/// Reads `tag_name` from a GitHub release payload.
 pub fn tag_from_json(body: &str) -> Option<String> {
     let value: serde_json::Value = serde_json::from_str(body).ok()?;
     value
@@ -100,26 +92,22 @@ pub fn tag_from_json(body: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The running version, as compiled in.
 pub fn current_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
-/// Upgrades the cask this app ships as. Blocking: run it off the UI thread.
+/// Blocking: run it off the UI thread.
 pub fn upgrade_cask(paths: &crate::services::paths::Paths) -> Result<(), String> {
     brew::upgrade_cask(paths, crate::domain::update::CASK).map_err(|error| error.to_string())
 }
 
-/// How this copy was installed, from the running executable and the cask receipt.
-///
-/// The receipt matters because a cask copies the app out of the Caskroom, leaving
-/// the path indistinguishable from a direct download.
+/// From the running executable and the cask receipt: a cask copies the app out of
+/// the Caskroom, leaving the path indistinguishable from a direct download.
 pub fn install_channel() -> InstallChannel {
     let executable = std::env::current_exe().unwrap_or_default();
     crate::domain::update::detect_channel(&executable, brew::has_cask_receipt("candela-desktop"))
 }
 
-/// When this check ran, for a "checked 2m ago" line.
 pub fn stamp() -> Timestamp {
     Timestamp::now()
 }

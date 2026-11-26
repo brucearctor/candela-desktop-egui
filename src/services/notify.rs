@@ -12,13 +12,12 @@
 use crate::domain::alerts::Threshold;
 use crate::domain::budget::Budget;
 
-/// Where an alert goes. Implementations must not block for long: this is called
-/// from the UI's background executor after a fetch.
+/// Implementations must not block: this is called from the UI's background
+/// executor after a fetch.
 pub trait Notifier: Send + Sync {
     fn notify(&self, title: &str, body: &str) -> Result<(), String>;
 }
 
-/// Sends through the session's notification daemon.
 pub struct SystemNotifier;
 
 impl Notifier for SystemNotifier {
@@ -34,7 +33,6 @@ impl Notifier for SystemNotifier {
     }
 }
 
-/// Keeps what it was asked to send, for tests and for a headless run.
 #[derive(Default)]
 pub struct RecordingNotifier {
     sent: std::sync::Mutex<Vec<(String, String)>>,
@@ -59,8 +57,6 @@ impl Notifier for RecordingNotifier {
     }
 }
 
-/// Announces each due threshold, returning how many actually went out.
-///
 /// A failed notification is reported, not retried and not fatal: the budget is
 /// still exhausted whether or not a desktop chose to show a banner.
 pub fn announce(notifier: &dyn Notifier, budget: &Budget, due: &[Threshold]) -> usize {
@@ -126,8 +122,6 @@ mod tests {
         assert!(bodies[1].0.contains("exhausted"), "{}", bodies[1].0);
     }
 
-    /// Without a notification daemon the system notifier must report, not panic.
-    /// On this machine that is the normal case inside a headless test.
     #[test]
     fn a_missing_daemon_is_an_error_value_not_a_crash() {
         let outcome = SystemNotifier.notify("probe", "no daemon needed");

@@ -16,16 +16,9 @@ use crate::services::paths::{PathError, Paths};
 #[derive(Debug)]
 pub enum AutostartError {
     Paths(PathError),
-    Io {
-        path: PathBuf,
-        message: String,
-    },
-    /// The entry at our path was not written by this app.
+    Io { path: PathBuf, message: String },
     Foreign(PathBuf),
-    /// The running binary's path cannot be determined, so the entry would not
-    /// launch anything.
     NoExecutable,
-    /// This platform does not use the freedesktop autostart directory.
     Unsupported(&'static str),
 }
 
@@ -77,7 +70,6 @@ pub fn entry_path(paths: &Paths) -> Result<PathBuf, AutostartError> {
     }
 }
 
-/// Whether a file at our path was written by this app, for the platform it is on.
 fn is_ours(paths: &Paths, contents: &str) -> bool {
     match paths.platform() {
         crate::services::paths::Platform::Linux => autostart::is_ours(contents),
@@ -86,7 +78,6 @@ fn is_ours(paths: &Paths, contents: &str) -> bool {
     }
 }
 
-/// Renders the login entry this platform reads.
 fn render(paths: &Paths, executable: &str) -> String {
     match paths.platform() {
         crate::services::paths::Platform::MacOs => {
@@ -96,7 +87,6 @@ fn render(paths: &Paths, executable: &str) -> String {
     }
 }
 
-/// The command the entry would run, for the settings page.
 fn command_in(paths: &Paths, contents: &str) -> Option<String> {
     match paths.platform() {
         crate::services::paths::Platform::MacOs => {
@@ -108,7 +98,6 @@ fn command_in(paths: &Paths, contents: &str) -> Option<String> {
     }
 }
 
-/// What the settings page shows.
 pub fn state(paths: &Paths) -> AutostartState {
     let Ok(path) = entry_path(paths) else {
         return AutostartState::Absent;
@@ -121,16 +110,13 @@ pub fn state(paths: &Paths) -> AutostartState {
     }
 }
 
-/// The executable this entry would launch, when it is ours.
 pub fn configured_exec(paths: &Paths) -> Option<String> {
     let path = entry_path(paths).ok()?;
     let contents = std::fs::read_to_string(path).ok()?;
     command_in(paths, &contents)
 }
 
-/// Writes the entry, pointing at this binary.
-///
-/// Returns the path it wrote. Refuses when a foreign entry sits at our path.
+/// Refuses when a foreign entry sits at our path.
 pub fn enable(paths: &Paths) -> Result<PathBuf, AutostartError> {
     let path = entry_path(paths)?;
 
@@ -158,7 +144,7 @@ pub fn enable(paths: &Paths) -> Result<PathBuf, AutostartError> {
     Ok(path)
 }
 
-/// Removes our entry. `Ok(false)` when there was nothing of ours to remove.
+/// `Ok(false)` when there was nothing of ours to remove.
 pub fn disable(paths: &Paths) -> Result<bool, AutostartError> {
     let path = entry_path(paths)?;
 
@@ -183,7 +169,6 @@ pub fn disable_if_ours(paths: &Paths) -> bool {
     disable(paths).unwrap_or(false)
 }
 
-/// True when the path is a regular file, for callers that only need existence.
 pub fn exists(path: &Path) -> bool {
     path.is_file()
 }

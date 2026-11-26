@@ -1,16 +1,15 @@
 //! Homebrew, for the upgrade path.
 //!
-//! Commands run through `std::process::Command`, and the tests run them against a
-//! fake `brew` script, so the argument lists and the JSON parsing are exercised
-//! for real without a Homebrew install.
+//! The tests run the real argument lists and JSON parsing against a fake `brew`
+//! script, so they exercise the same code without a Homebrew install.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::services::paths::Paths;
 
-/// Where Homebrew lives, most specific first. Linuxbrew is included because this
-/// app now runs on Linux, where brew is installed under `/home/linuxbrew`.
+/// Where Homebrew lives, most specific first. Linuxbrew installs under
+/// `/home/linuxbrew`.
 const KNOWN_PATHS: [&str; 4] = [
     "/opt/homebrew/bin/brew",
     "/usr/local/bin/brew",
@@ -39,8 +38,6 @@ impl std::fmt::Display for BrewError {
 
 impl std::error::Error for BrewError {}
 
-/// Finds the `brew` executable, or explains that there is none.
-///
 /// A GUI launch has a minimal `PATH`, which is why the known locations are tried
 /// before the environment: "brew not installed" when it is installed is the bug
 /// this prevents.
@@ -86,7 +83,6 @@ pub fn is_installed(paths: &Paths) -> bool {
     output_of(&brew, &["--version"]).is_ok()
 }
 
-/// True when the cask shows up in `brew list --cask`.
 pub fn cask_installed(paths: &Paths, cask: &str) -> bool {
     let Some(brew) = resolve(paths) else {
         return false;
@@ -98,14 +94,12 @@ pub fn cask_installed(paths: &Paths, cask: &str) -> bool {
     }
 }
 
-/// The version brew reports as installed, if any.
 pub fn installed_version(paths: &Paths, cask: &str) -> Option<String> {
     let brew = resolve(paths)?;
     let json = output_of(&brew, &["info", "--json=v2", "--cask", cask]).ok()?;
     installed_from_info(&json)
 }
 
-/// Reads `casks[0].installed` from `brew info --json=v2` output.
 pub fn installed_from_info(json: &str) -> Option<String> {
     let value: serde_json::Value = serde_json::from_str(json).ok()?;
     value
@@ -117,9 +111,8 @@ pub fn installed_from_info(json: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Upgrades the cask, falling back to the bare name like the Flutter app did:
-/// a tap-qualified name fails when the tap was renamed, and the local cask still
-/// upgrades.
+/// Falls back to the bare name: a tap-qualified name fails when the tap was
+/// renamed, and the local cask still upgrades.
 pub fn upgrade_cask(paths: &Paths, cask: &str) -> Result<(), BrewError> {
     let brew = resolve(paths)
         .ok_or_else(|| BrewError::new("Homebrew is not installed on this machine"))?;
@@ -181,7 +174,6 @@ mod tests {
     use crate::services::paths::Platform;
     use std::os::unix::fs::PermissionsExt;
 
-    /// Installs a fake `brew` into a temp dir and returns paths that find it.
     fn fake_brew(name: &str, script: &str) -> (PathBuf, Paths) {
         // Unique per run: a leftover executable from an earlier run makes
         // `write` fail with ETXTBSY, which is a test artifact, not a brew bug.

@@ -13,7 +13,6 @@ use crate::services::config::{ConfigError, parse_str};
 pub const LOCAL_PROVIDERS: [&str; 3] = ["ollama", "vllm", "lmstudio"];
 pub const CLOUD_PROVIDERS: [&str; 4] = ["google", "anthropic", "openai", "gemini"];
 
-/// What the wizard collected.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FirstRun {
     pub port: u16,
@@ -34,8 +33,6 @@ impl Default for FirstRun {
     }
 }
 
-/// Renders the initial YAML.
-///
 /// Written by hand rather than by a serialiser so the file opens with a comment
 /// explaining itself: this is the file a user will edit first.
 pub fn render(first_run: &FirstRun) -> String {
@@ -77,7 +74,6 @@ pub fn write_initial_config(path: &Path, first_run: &FirstRun) -> Result<(), Con
 
     let text = render(first_run);
 
-    // Read back what we are about to write, using the parser the app uses.
     let parsed = parse_str(&text).map_err(|message| ConfigError::Parse {
         path: path.to_path_buf(),
         message,
@@ -114,7 +110,6 @@ pub fn write_initial_config(path: &Path, first_run: &FirstRun) -> Result<(), Con
     })
 }
 
-/// The config the wizard intends to produce, for the review step to show.
 pub fn preview(first_run: &FirstRun) -> CandelaConfig {
     parse_str(&render(first_run))
         .map(|parsed| parsed.config)

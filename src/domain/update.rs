@@ -1,21 +1,15 @@
-//! How the app was installed, and what that means for updating it.
-
 use std::path::Path;
 
 /// Where this copy came from. Detected once and cached by the caller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InstallChannel {
-    /// A Homebrew cask or formula. The only channel this app can upgrade itself.
     Homebrew,
-    /// A Nix profile install.
     Nix,
-    /// Downloaded from the releases page.
     Direct,
     Unknown,
 }
 
 impl InstallChannel {
-    /// What to do about an available update, in the words the user needs.
     pub fn instructions(self) -> &'static str {
         match self {
             Self::Homebrew => "Run `brew upgrade --cask candelahq/tap/candela-desktop`.",
@@ -25,7 +19,6 @@ impl InstallChannel {
         }
     }
 
-    /// Whether this app can perform the upgrade itself.
     pub fn can_self_upgrade(self) -> bool {
         matches!(self, Self::Homebrew)
     }
@@ -42,7 +35,6 @@ impl InstallChannel {
 
 pub const RELEASES_URL: &str = "https://github.com/candelahq/candela-desktop/releases";
 
-/// The cask this app ships as.
 pub const CASK: &str = "candelahq/tap/candela-desktop";
 
 /// Detects the channel from the executable's path plus the presence of a

@@ -27,7 +27,6 @@ impl SortColumn {
     }
 }
 
-/// What the reader has narrowed the table to.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Filter {
     /// Free text over model, provider, name, span id and trace id.
@@ -71,8 +70,6 @@ impl Filter {
     }
 }
 
-/// Applies the filter, then the sort.
-///
 /// Ties break on timestamp descending so rows never reorder on their own as the
 /// user toggles a column: a table that shuffles identical values looks broken.
 pub fn apply(
@@ -102,7 +99,6 @@ pub fn apply(
     rows
 }
 
-/// Distinct model names, for the filter menu.
 pub fn models(spans: &[SpanRecord]) -> Vec<String> {
     let mut out: Vec<String> = spans.iter().map(|span| span.model.clone()).collect();
     out.sort_unstable();

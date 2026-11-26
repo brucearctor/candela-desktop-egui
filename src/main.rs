@@ -12,7 +12,6 @@ use candela_desktop::ui::shell::Shell;
 use candela_desktop::ui::store::DashboardStore;
 use candela_desktop::ui::update_store::UpdateStore;
 
-/// How often the tray and the instance socket are checked.
 const POLL: Duration = Duration::from_millis(250);
 
 /// How often the tray menu is rebuilt: every 10 seconds, as the Flutter tray did.
@@ -71,8 +70,6 @@ fn main() {
     // login should do. It also exercises the path a closed window leaves behind.
     let tray_only = std::env::args().any(|arg| arg == "--tray-only");
 
-    // One instance per machine: a second launch raises the first instead of
-    // opening a second window with a second tray icon and a second poll loop.
     let primary: Option<instance::Primary> = match instance::acquire(&paths) {
         Ok(Acquire::Primary(primary)) => Some(primary),
         Ok(Acquire::Secondary) => {
@@ -88,8 +85,6 @@ fn main() {
         }
     };
 
-    // What the tray menu reports. Filled once the stores exist; an empty menu is a
-    // valid menu until then.
     let state: Shared = Arc::new(Mutex::new(State::default()));
 
     // Started before the GPUI loop on purpose: from inside it, the item's D-Bus
@@ -154,8 +149,6 @@ fn main() {
                 processes.start_polling(cx);
             });
 
-            // The check runs once at startup, as Flutter's did, so the tray can
-            // offer an update without the Settings page being opened first.
             let updates = cx.new(UpdateStore::new);
             updates.update(cx, |updates, cx| updates.check(cx));
 
@@ -167,8 +160,6 @@ fn main() {
                 activate_or_open(cx, &store, &processes, &updates);
             }
 
-            // App-scoped on purpose: this must outlive the window, because the
-            // whole point is to reopen one after the user closed it.
             let polled_store = store.clone();
             let polled_processes = processes.clone();
             let polled_updates = updates.clone();
@@ -204,9 +195,6 @@ fn main() {
                                         .update(cx, |processes, cx| processes.stop_all(cx));
                                 }
                                 TrayCommand::Update => {
-                                    // The Flutter tray only upgraded a Homebrew
-                                    // install; every other channel gets the words
-                                    // its own channel uses.
                                     if update_service::install_channel().can_self_upgrade() {
                                         polled_processes.update(cx, |processes, cx| {
                                             processes.stop_all(cx)
@@ -285,8 +273,6 @@ fn main() {
         });
 }
 
-/// The state the tray menu draws: runtime rows and, when one exists, the version
-/// the release check found.
 fn tray_state(processes: &Entity<ProcessStore>, updates: &Entity<UpdateStore>, cx: &App) -> State {
     State {
         rows: processes.read(cx).rows().into_iter().cloned().collect(),

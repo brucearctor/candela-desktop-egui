@@ -30,7 +30,6 @@ impl Mode {
     }
 }
 
-/// How Anthropic prompt caching is applied by the proxy.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CachingMode {
     #[default]
@@ -49,7 +48,6 @@ impl CachingMode {
         }
     }
 
-    /// Accepts the current string form and the legacy boolean form.
     pub fn parse_str(raw: &str) -> Self {
         match raw {
             "auto" => Self::Auto,
@@ -116,8 +114,6 @@ impl Default for AnthropicCache {
     }
 }
 
-/// GCP settings for the solo-cloud providers.
-///
 /// Anthropic caching lives under `anthropic`, which is where the CLI reads it
 /// today. Older builds wrote `prompt_caching`, `caching_mode` and `cache_ttl`
 /// directly on `vertex_ai`; the parser accepts those, reports them as moved,
@@ -241,7 +237,6 @@ impl CandelaConfig {
             .any(|provider| CLOUD_PROVIDERS.contains(&provider.name.as_str()))
     }
 
-    /// The base URL of the proxy this app talks to.
     pub fn local_base_url(&self) -> String {
         format!("http://127.0.0.1:{}", self.port)
     }

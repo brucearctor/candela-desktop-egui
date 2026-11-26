@@ -87,7 +87,6 @@ impl ModelUsage {
         }
     }
 
-    /// Output share of all tokens. `None` with no tokens at all.
     pub fn output_ratio(&self) -> Option<f64> {
         let total = self.input_tokens + self.output_tokens;
         (total > 0).then(|| self.output_tokens as f64 / total as f64)
@@ -105,7 +104,6 @@ impl ModelUsage {
     }
 }
 
-/// Groups spans per model, most expensive first.
 pub fn from_spans(spans: &[SpanRecord]) -> Vec<ModelUsage> {
     let mut rows: Vec<ModelUsage> = Vec::new();
 

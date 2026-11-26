@@ -2,8 +2,7 @@
 //!
 //! Pages are not spawned on demand. A page that owns state (the dashboard, the
 //! traces table) is created once and kept alive, so flipping tabs does not throw
-//! away a fetch or a filter, which is how the Flutter app behaved with its
-//! keep-alive providers.
+//! away a fetch or a filter.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::ThemeMode;
@@ -51,9 +50,8 @@ pub fn init(cx: &mut App) {
 
 /// The navigation destinations, in the order the sidebar shows them.
 ///
-/// Order matches the Flutter app: the state of the proxy comes before the
-/// dashboard because a reader who just installed the app needs to know whether
-/// anything is running at all.
+/// The state of the proxy comes before the dashboard because a reader who just
+/// installed the app needs to know whether anything is running at all.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Today,
@@ -104,7 +102,6 @@ impl Page {
         }
     }
 
-    /// What the page is for, shown until its port lands.
     pub fn purpose(self) -> &'static str {
         match self {
             Self::Today => "Spend, budget and grants for today, with the model breakdown.",
@@ -123,7 +120,6 @@ pub struct Shell {
     page: Page,
     store: Entity<DashboardStore>,
     pages: Pages,
-    /// Set when no config file exists: the wizard runs instead of the app.
     needs_onboarding: bool,
     onboarding_page: Entity<onboarding::OnboardingPage>,
     collapsed: bool,
@@ -159,8 +155,6 @@ impl Shell {
         None
     }
 
-    /// The application shell: reads config, points at the local proxy, and
-    /// starts polling.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let store = cx.new(DashboardStore::new);
         store.update(cx, |store, cx| store.start(cx));
@@ -268,7 +262,6 @@ impl Shell {
         }
     }
 
-    /// True while the first-run wizard owns the window.
     pub fn needs_onboarding(&self) -> bool {
         self.needs_onboarding
     }
@@ -277,8 +270,7 @@ impl Shell {
         &self.onboarding_page
     }
 
-    /// Called by the wizard once the config is on disk: re-read it, rebuild the
-    /// process rows it just configured, and hand the window back to the app.
+    /// Called by the wizard once the config is on disk.
     pub fn finish_onboarding(&mut self, cx: &mut Context<Self>) {
         self.needs_onboarding = false;
         self.store.update(cx, |store, cx| store.reload_config(cx));
@@ -373,8 +365,6 @@ impl Shell {
     }
 }
 
-/// The selected page's body. Each port moves a match arm from the placeholder
-/// to a real view.
 /// The long-lived page entities. One Arc each, created once so a repaint never
 /// loses a filter, a scroll position or a fetch.
 pub struct Pages {

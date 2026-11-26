@@ -5,7 +5,6 @@
 
 use jiff::Timestamp;
 
-/// Tokens, compacted. `42` → `42`, `1500` → `1.5k`, `2_300_000` → `2.3M`.
 pub fn tokens(value: u64) -> String {
     match value {
         1_000_000.. => format!("{:.1}M", value as f64 / 1_000_000.0),
@@ -14,8 +13,6 @@ pub fn tokens(value: u64) -> String {
     }
 }
 
-/// Dollars.
-///
 /// Sub-dollar amounts get four decimals: LLM calls routinely cost fractions of
 /// a cent, and rounding `$0.0042` to `$0.00` makes an active dashboard look
 /// broken. Larger amounts get two, which is what a budget line needs.
@@ -32,7 +29,6 @@ pub fn usd(value: f64) -> String {
     }
 }
 
-/// A signed dollar delta, for period comparison badges.
 pub fn usd_delta(value: f64) -> String {
     if value >= 0.0 {
         format!("+{}", usd(value))
@@ -41,7 +37,6 @@ pub fn usd_delta(value: f64) -> String {
     }
 }
 
-/// Latency in milliseconds, switching to seconds where that reads better.
 pub fn latency(ms: f64) -> String {
     if ms >= 1_000.0 {
         format!("{:.2}s", ms / 1_000.0)
@@ -52,12 +47,10 @@ pub fn latency(ms: f64) -> String {
     }
 }
 
-/// A 0.0–1.0 fraction as a whole percentage.
 pub fn percent(fraction: f64) -> String {
     format!("{:.0}%", (fraction * 100.0).clamp(0.0, 100.0))
 }
 
-/// A clock time for today's spans, e.g. `14:32`.
 pub fn clock_time(at: Timestamp) -> String {
     // jiff formats through a `Zoned`; the local zone is what a reader expects
     // for "when did this happen".
@@ -76,14 +69,12 @@ pub fn long_date(at: Timestamp) -> String {
         .to_string()
 }
 
-/// A short date for spans older than a day, e.g. `Nov 24 14:32`.
 pub fn date_time(at: Timestamp) -> String {
     at.to_zoned_datetime(jiff::tz::TimeZone::system())
         .strftime("%b %-d %H:%M")
         .to_string()
 }
 
-/// How long ago, for "fetched 12s ago" affordances.
 pub fn ago(then: Timestamp, now: Timestamp) -> String {
     let seconds = now.duration_since(then).as_secs().max(0);
     match seconds {

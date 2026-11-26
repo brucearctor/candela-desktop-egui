@@ -19,16 +19,9 @@ use crate::services::paths::{PathError, Paths};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConfigError {
-    /// The platform environment cannot name a config location at all.
     Paths(PathError),
-    Io {
-        path: PathBuf,
-        message: String,
-    },
-    Parse {
-        path: PathBuf,
-        message: String,
-    },
+    Io { path: PathBuf, message: String },
+    Parse { path: PathBuf, message: String },
 }
 
 impl std::fmt::Display for ConfigError {
@@ -45,8 +38,7 @@ impl std::fmt::Display for ConfigError {
 
 impl std::error::Error for ConfigError {}
 
-/// Where the values came from. Onboarding keys off this: a missing file is a
-/// normal first run, not an error.
+/// Onboarding keys off this: a missing file is a normal first run, not an error.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConfigSource {
     Missing,
@@ -68,8 +60,6 @@ impl LoadedConfig {
         self.source == ConfigSource::File
     }
 
-    /// Defaults attributed to a path, for tests and for a config that could not
-    /// even be named.
     pub fn missing(path: impl Into<PathBuf>) -> Self {
         Self {
             config: CandelaConfig::default(),
@@ -192,8 +182,6 @@ impl Parsed {
     }
 }
 
-/// Parses config text. Kept free of IO so every coercion rule is testable as a
-/// string in, value out.
 pub fn parse_str(text: &str) -> Result<Parsed, String> {
     // Relaxed on purpose: a config that opens with a comment before any key is
     // ordinary, and `Document::from_str` rejects that as stream-level content.
@@ -241,8 +229,6 @@ pub fn parse_str(text: &str) -> Result<Parsed, String> {
     Ok(parsed)
 }
 
-/// Whether the text holds anything other than blank lines and full-line
-/// comments.
 fn has_content(text: &str) -> bool {
     text.lines().any(|line| {
         let trimmed = line.trim();
@@ -319,7 +305,6 @@ fn vertex_ai_at(mapping: &yaml_edit::Mapping, parsed: &mut Parsed) -> Option<Ver
     let entry = mapping.get("vertex_ai")?.as_mapping().cloned()?;
     let anthropic_entry = entry.get("anthropic").and_then(|v| v.as_mapping().cloned());
 
-    // Canonical location first: `vertex_ai.anthropic.caching_mode`.
     let mut cache = AnthropicCache::default();
     let mut found_canonical = false;
 
@@ -429,7 +414,6 @@ fn optimizations_at(mapping: &yaml_edit::Mapping) -> Option<Optimizations> {
     })
 }
 
-/// Joins a path onto a base. Here so callers never build config paths by hand.
 pub fn sibling(path: &Path, name: &str) -> PathBuf {
     path.with_file_name(name)
 }

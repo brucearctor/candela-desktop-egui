@@ -1,6 +1,3 @@
-//! The Local Services card: what it reports for each state, and that a click on
-//! Start reaches the process layer.
-
 use candela_desktop::domain::process::{ManagedProcess, ProcessState, RuntimeKind};
 use candela_desktop::ui::process_store::ProcessStore;
 use gpui_kit::{
@@ -8,7 +5,6 @@ use gpui_kit::{
     prelude::*,
 };
 
-/// A window whose only job is to own the store.
 struct Harness {
     store: Entity<ProcessStore>,
 }
@@ -108,7 +104,6 @@ fn the_log_panel_opens_and_closes_for_one_row_at_a_time(cx: &mut TestAppContext)
         Some(RuntimeKind::Ollama)
     );
 
-    // Opening another row's log replaces it rather than stacking panels.
     cx.update(|_, cx| store.update(cx, |store, cx| store.toggle_log(RuntimeKind::Proxy, cx)));
     assert_eq!(
         cx.update(|_, cx| store.read(cx).expanded_log()),

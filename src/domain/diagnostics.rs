@@ -1,5 +1,3 @@
-//! Diagnostic checks and their results.
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CheckStatus {
     Running,
@@ -20,7 +18,6 @@ impl CheckStatus {
         }
     }
 
-    /// True for the statuses that mean "fix this".
     pub fn is_failure(self) -> bool {
         matches!(self, Self::Fail)
     }
@@ -80,7 +77,6 @@ impl Summary {
         summary
     }
 
-    /// One line for the header, phrased so a reader knows whether to act.
     pub fn headline(&self) -> String {
         if self.failed > 0 {
             format!("{} failed", self.failed)

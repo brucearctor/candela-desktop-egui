@@ -35,7 +35,6 @@ impl PeriodComparison {
     }
 }
 
-/// Fractional change between two equal halves, or `None` without a baseline.
 fn change(series: &[TimeSeriesPoint]) -> Option<f64> {
     if series.len() < 2 {
         return None;
@@ -80,7 +79,6 @@ mod tests {
 
     #[test]
     fn an_odd_length_drops_the_middle_point() {
-        // Middle 100 is ignored: halves are [1,1] and [3,3].
         assert_eq!(change(&series(&[1.0, 1.0, 100.0, 3.0, 3.0])), Some(2.0));
     }
 

@@ -1,7 +1,5 @@
 //! Sends one budget alert through the app's notifier, so the desktop path can be
 //! checked without waiting for a budget to actually cross a threshold.
-//!
-//! cargo run --example notify-probe
 
 use candela_desktop::domain::alerts::AlertState;
 use candela_desktop::domain::budget::Budget;

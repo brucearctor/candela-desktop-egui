@@ -81,7 +81,6 @@ impl ConnectClient {
         &self.base_url
     }
 
-    /// Calls `{package.Service}/{Method}`.
     pub fn unary<Req, Res>(
         &self,
         service: &str,
@@ -126,7 +125,6 @@ impl ConnectClient {
     }
 }
 
-/// Maps a Connect error envelope to a typed error.
 fn classify(status: u16, body: &[u8]) -> RpcError {
     let (code, message) = parse_error_envelope(body);
 
@@ -157,7 +155,6 @@ fn parse_error_envelope(body: &[u8]) -> (Option<String>, Option<String>) {
     (field("code"), field("message"))
 }
 
-/// Trimmed model catalog client.
 pub mod catalog {
     use super::{ConnectClient, RpcError};
     use crate::protos::candela::types::ModelCatalogEntry;
@@ -237,7 +234,6 @@ mod tests {
 
     use crate::protos::candela::v1::{ListModelCatalogRequest, ListModelCatalogResponse};
 
-    /// Serves one canned response, recording the request head it received.
     fn serve_once(
         status: u16,
         content_type: &'static str,

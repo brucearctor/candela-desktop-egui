@@ -1,5 +1,3 @@
-//! The budget alert path, end to end through the store.
-
 use std::sync::Arc;
 
 use candela_desktop::domain::budget::{Allowance, Budget};
@@ -27,7 +25,6 @@ fn snapshot(budget: Option<Budget>) -> TelemetrySnapshot {
     }
 }
 
-/// A store holding one snapshot, recording instead of notifying.
 fn store_with(
     spent: f64,
     limit: f64,
@@ -84,7 +81,6 @@ fn a_new_period_re_arms_the_alerts() {
     let (mut store, recorder) = store_with(10.0, 10.0, "2026-11-26T00:00:00Z");
     assert_eq!(store.check_alerts(), 2);
 
-    // The next day's snapshot replaces the allowance on the store.
     let mut next = DashboardStore::seeded_with(
         snapshot(Some(budget(9.0, 10.0, "2026-11-27T00:00:00Z"))),
         LoadedConfig::missing("/nonexistent/config.yaml"),

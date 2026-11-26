@@ -70,7 +70,6 @@ pub fn model_filter(store: &Entity<DashboardStore>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// The four range buttons, in sidebar-independent order.
 pub fn range_buttons(
     store: &Entity<DashboardStore>,
     selected: crate::domain::usage::TimeRange,

@@ -13,7 +13,6 @@ use crate::domain::process::{ManagedProcess, ProcessState, RuntimeKind, for_conf
 use crate::services::paths::Paths;
 use crate::services::process::{self, Spawned};
 
-/// How often running rows are re-probed.
 const POLL_INTERVAL: Duration = Duration::from_secs(3);
 
 struct Row {
@@ -26,7 +25,6 @@ pub struct ProcessStore {
     rows: Vec<Row>,
     /// From the config: start the proxy at launch when it is installed and down.
     auto_start_proxy: bool,
-    /// Show the log panel for this row.
     expanded_log: Option<RuntimeKind>,
     polling: bool,
 }
@@ -50,7 +48,6 @@ impl ProcessStore {
         }
     }
 
-    /// Whether launch should bring the proxy up on its own.
     pub fn set_auto_start_proxy(&mut self, enabled: bool) {
         self.auto_start_proxy = enabled;
     }
@@ -106,7 +103,6 @@ impl ProcessStore {
         cx.notify();
     }
 
-    /// Finds what is already running and what is merely installed.
     pub fn detect(&mut self, cx: &mut Context<Self>) {
         let probes: Vec<(RuntimeKind, u16)> = self
             .rows
@@ -149,9 +145,8 @@ impl ProcessStore {
                     row.process.started_at = None;
                 }
 
-                // The Flutter app started the proxy at launch when the config
-                // asked for it and it was installed but down. Doing it here, on
-                // the observation, means a running proxy is never doubled.
+                // The auto-start runs on the observation, not at launch, so a
+                // running proxy is never doubled.
                 if this.auto_start_proxy {
                     let proxy = this
                         .rows
@@ -178,7 +173,6 @@ impl ProcessStore {
         .detach();
     }
 
-    /// Re-probes every row we own, and notices exits.
     pub fn tick(&mut self, cx: &mut Context<Self>) {
         if self.polling {
             return;
@@ -254,7 +248,6 @@ impl ProcessStore {
         .detach();
     }
 
-    /// Starts a runtime and, on success, records the pid and the start time.
     pub fn start(&mut self, kind: RuntimeKind, cx: &mut Context<Self>) {
         let Some(row) = self.rows.iter_mut().find(|row| row.process.kind == kind) else {
             return;
@@ -310,7 +303,6 @@ impl ProcessStore {
             return;
         };
         let Some(mut spawned) = row.spawned.take() else {
-            // A process we did not start cannot be stopped by us.
             row.process.state = ProcessState::Stopped;
             cx.notify();
             return;
@@ -362,9 +354,6 @@ impl ProcessStore {
     }
 
     /// Stops every running, starting, or errored runtime this app may stop.
-    ///
-    /// A runtime someone else started is left running: `stop` reports it stopped
-    /// without killing it, since the app did not create it.
     pub fn stop_all(&mut self, cx: &mut Context<Self>) {
         for kind in crate::domain::process::stop_all_targets(&self.rows()) {
             self.stop(kind, cx);

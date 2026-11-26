@@ -1,5 +1,3 @@
-//! The trace table's interactions, driven through the real widgets.
-
 use candela_desktop::domain::config::CandelaConfig;
 use candela_desktop::domain::dashboard::TelemetrySnapshot;
 use candela_desktop::domain::traces::SortColumn;
@@ -107,7 +105,6 @@ fn a_row_opens_and_closes(cx: &mut TestAppContext) {
         Some("a".to_owned())
     );
 
-    // The same row again closes it, and a different row replaces it.
     cx.update(|_, cx| traces.update(cx, |page, cx| page.toggle_row("a", cx)));
     assert_eq!(
         cx.update(|_, cx| traces.read(cx).expanded().map(str::to_owned)),

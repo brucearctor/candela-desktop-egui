@@ -9,7 +9,6 @@ use jiff::{SignedDuration, Timestamp, tz::TimeZone};
 
 use super::usage::{SpanRecord, TimeRange, TimeSeriesPoint};
 
-/// How many points a chart draws for this range.
 pub fn bucket_count(range: TimeRange) -> usize {
     match range {
         TimeRange::TodayUtc | TimeRange::Last24h => 48,
@@ -18,7 +17,6 @@ pub fn bucket_count(range: TimeRange) -> usize {
     }
 }
 
-/// The nominal length of the window, which sets the bucket width.
 fn nominal_duration(range: TimeRange) -> SignedDuration {
     match range {
         TimeRange::TodayUtc | TimeRange::Last24h => SignedDuration::from_hours(24),
@@ -71,7 +69,6 @@ where
         .collect()
 }
 
-/// Bucket label. Clock times inside a day, dates beyond it.
 pub fn label(at: Timestamp, range: TimeRange) -> String {
     let local = at.to_zoned_datetime(TimeZone::system());
     match range {
@@ -137,9 +134,7 @@ mod tests {
         let now = at("2026-11-25T00:00:00Z");
         let series = series(
             &[
-                // Exactly at the window start.
                 span("2026-11-18T00:00:00Z", 1.0),
-                // One six-hour bucket later.
                 span("2026-11-18T06:00:00Z", 2.0),
             ],
             TimeRange::Last7d,

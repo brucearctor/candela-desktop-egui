@@ -16,8 +16,6 @@ pub const ZED_MODEL_NAME: &str = "candela";
 /// Open Design requires a non-empty key, and the proxy does not check it.
 pub const OPEN_DESIGN_KEY: &str = "candela";
 
-/// Adds or replaces the Candela entry in Continue's `models` list.
-///
 /// Our entry goes first and the rest keep their order, because Continue shows the
 /// list in file order and the proxy is what the user just configured.
 pub fn merge_continue(config: &mut Value, endpoint: &str) {
@@ -48,9 +46,6 @@ pub fn merge_continue(config: &mut Value, endpoint: &str) {
     root.insert("models".to_owned(), Value::Array(models));
 }
 
-/// Sets `language_models.openai.api_url` and upserts our model entry in Zed's
-/// settings.
-///
 /// Zed's settings hold a great deal more than language models, so this reaches in
 /// and back out again rather than rebuilding the document.
 pub fn merge_zed(settings: &mut Value, endpoint: &str) {
@@ -76,7 +71,6 @@ pub fn merge_zed(settings: &mut Value, endpoint: &str) {
     openai.insert("available_models".to_owned(), Value::Array(models));
 }
 
-/// Sets the `openai` provider slot in an Open Design project's media config.
 pub fn merge_open_design(config: &mut Value, endpoint: &str) {
     let root = as_object(config);
     let providers = child_object(root, "providers");
@@ -114,9 +108,9 @@ pub fn pretty(value: &Value) -> String {
     text
 }
 
-/// Parses an existing config. An unreadable or non-object document becomes an
-/// empty object: these files belong to other tools, and refusing to configure
-/// because one was hand-broken helps nobody.
+/// An unreadable or non-object document becomes an empty object: these files
+/// belong to other tools, and refusing to configure because one was hand-broken
+/// helps nobody.
 pub fn parse_or_empty(text: &str) -> Value {
     match serde_json::from_str::<Value>(text) {
         Ok(value @ Value::Object(_)) => value,

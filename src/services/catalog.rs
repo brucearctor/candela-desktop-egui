@@ -6,8 +6,6 @@ use crate::protos::candela::v1::ListModelCatalogResponse;
 use crate::services::rpc::catalog::CatalogApi;
 use crate::services::rpc::{ConnectClient, RpcError};
 
-/// Maps one wire entry. Kept next to the fetch so a field added to the proto is
-/// one place away from the UI that should show it.
 fn to_domain(raw: &ModelCatalogEntry) -> CatalogEntry {
     CatalogEntry {
         model_id: raw.model_id.clone(),
@@ -31,13 +29,11 @@ pub fn to_catalog(response: ListModelCatalogResponse) -> Catalog {
     }
 }
 
-/// Fetches the catalog from the proxy on `port`.
 pub fn fetch(port: u16, include_disabled: bool) -> Result<Catalog, RpcError> {
     let api = CatalogApi::new(ConnectClient::new(port));
     api.list(include_disabled).map(to_catalog)
 }
 
-/// Flips one entry's `enabled` flag, touching no other field.
 pub fn set_enabled(port: u16, entry: &CatalogEntry, enabled: bool) -> Result<(), RpcError> {
     let api = CatalogApi::new(ConnectClient::new(port));
     api.update(
@@ -65,7 +61,6 @@ mod tests {
 
     use buffa::Message;
 
-    /// Serves one encoded `ListModelCatalogResponse` over real HTTP.
     fn serve_catalog(response: ListModelCatalogResponse) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();

@@ -1,5 +1,3 @@
-//! The Models page's two tabs over seeded state.
-
 use candela_desktop::domain::catalog::{Catalog, CatalogEntry};
 use candela_desktop::domain::dashboard::TelemetrySnapshot;
 use candela_desktop::domain::usage::{SpanRecord, SpanStatus};

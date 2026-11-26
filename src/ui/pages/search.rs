@@ -1,8 +1,7 @@
 //! Search: find a span by anything you remember about it, in-app.
 //!
-//! The Flutter app opened the dashboard's own search page in a webview. This is
-//! the native replacement: same snapshot as the trace table, ranked so an id
-//! match comes first, with the matched field named on each row.
+//! Same snapshot as the trace table, ranked so an id match comes first, with the
+//! matched field named on each row.
 
 use gpui_kit::base::input::{InputEvent, InputState};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -82,7 +81,6 @@ impl SearchPage {
         cx.notify();
     }
 
-    /// Runs the query over the current snapshot.
     pub fn results(&self, cx: &App) -> crate::domain::search::Results {
         let spans = self
             .store
@@ -218,7 +216,6 @@ impl SearchPage {
                     .on_click(move |_, _, cx| {
                         let model = model_for_click.clone();
                         entity.update(cx, |page, cx| {
-                            // A second click on the same facet clears it.
                             let next = if page.query.text.trim() == model {
                                 String::new()
                             } else {

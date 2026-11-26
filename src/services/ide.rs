@@ -33,11 +33,7 @@ const SKIP_DIRS: [&str; 14] = [
 #[derive(Debug)]
 pub enum IdeError {
     Paths(PathError),
-    Io {
-        path: PathBuf,
-        message: String,
-    },
-    /// The directory is not an Open Design project root.
+    Io { path: PathBuf, message: String },
     NotAProject(PathBuf),
 }
 
@@ -57,8 +53,6 @@ impl std::fmt::Display for IdeError {
 
 impl std::error::Error for IdeError {}
 
-/// Whether the config already existed. Worth telling a reader: "created" means a
-/// file now exists in their home directory that did not before.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WriteOutcome {
     Created,
@@ -74,7 +68,6 @@ impl WriteOutcome {
     }
 }
 
-/// `~/.continue/config.json`.
 pub fn continue_path(paths: &Paths) -> Result<PathBuf, IdeError> {
     Ok(paths
         .home_dir()
@@ -127,9 +120,8 @@ pub fn write_open_design(project_root: &Path, endpoint: &str) -> Result<WriteOut
 
 /// Finds Open Design project roots under `start`, nearest-first.
 ///
-/// A root is a directory holding a `.od/` subdirectory. Hidden directories are
-/// skipped except for the `.od` marker itself, and known junk directories are
-/// never descended into, because walking a home directory is otherwise slow.
+/// Known junk directories are never descended into, because walking a home
+/// directory is otherwise slow.
 pub fn find_open_design_projects(start: &Path, max_depth: usize) -> Vec<PathBuf> {
     let mut found = Vec::new();
     scan(start, 0, max_depth, &mut found);
@@ -174,7 +166,6 @@ fn scan(dir: &Path, depth: usize, max_depth: usize, found: &mut Vec<PathBuf>) {
     }
 }
 
-/// Reads, merges, writes. Returns whether the file had to be created.
 fn write_with(path: &Path, merge: impl FnOnce(&mut Value)) -> Result<WriteOutcome, IdeError> {
     let existing = std::fs::read_to_string(path).ok();
     let outcome = if existing.is_some() {
@@ -324,7 +315,6 @@ mod tests {
         let home = temp_home("od-scan");
         std::fs::create_dir_all(home.join("work/app/.od")).unwrap();
         std::fs::create_dir_all(home.join("work/other/.od")).unwrap();
-        // Must be skipped entirely.
         std::fs::create_dir_all(home.join("work/node_modules/pkg/.od")).unwrap();
         std::fs::create_dir_all(home.join(".cache/hidden/.od")).unwrap();
 

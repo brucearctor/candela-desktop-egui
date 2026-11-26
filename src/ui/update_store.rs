@@ -1,8 +1,7 @@
 //! The release check, at application scope.
 //!
-//! The check used to live inside the Settings page, which meant only an open
-//! window could know an update existed. The tray has to offer the update too, so
-//! the state lives here, survives the window, and both readers observe it.
+//! The tray has to offer the update as well as the window, so the state lives
+//! here, survives the window, and both readers observe it.
 
 use gpui_kit::*;
 
@@ -71,7 +70,6 @@ impl UpdateStore {
         .detach();
     }
 
-    /// Records a finished check. The check task and the tests both land here.
     pub fn apply(&mut self, check: Check) {
         self.running = false;
         self.check = Some(check);

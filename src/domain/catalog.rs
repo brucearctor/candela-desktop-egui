@@ -20,7 +20,6 @@ pub struct CatalogEntry {
 }
 
 impl CatalogEntry {
-    /// What to show as the row title.
     pub fn title(&self) -> &str {
         if self.display_name.is_empty() {
             &self.model_id
@@ -59,7 +58,6 @@ impl Catalog {
         self.entries.iter().filter(|entry| entry.enabled).count()
     }
 
-    /// Distinct providers, sorted, for the filter menu.
     pub fn providers(&self) -> Vec<String> {
         let mut out: Vec<String> = self
             .entries
@@ -91,8 +89,6 @@ impl Catalog {
         rows
     }
 
-    /// True when nothing is shown because the backend is read-only and reported
-    /// no models at all.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }

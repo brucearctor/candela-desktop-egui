@@ -38,7 +38,6 @@ impl DiagnosticsPage {
         self.running
     }
 
-    /// Runs every check off the UI thread and replaces the table when done.
     pub fn run(&mut self, cx: &mut Context<Self>) {
         if self.running {
             return;

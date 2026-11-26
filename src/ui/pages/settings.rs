@@ -26,7 +26,6 @@ use crate::ui::store::DashboardStore;
 use crate::ui::update_store::UpdateStore;
 use crate::ui::widgets;
 
-/// Where an IDE write goes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum IdeTarget {
     Continue,
@@ -48,16 +47,13 @@ pub struct SettingsPage {
     store: Entity<DashboardStore>,
     port_input: Entity<InputState>,
     message: Option<(bool, String)>,
-    /// Outcome of the last IDE write, shown under that section.
     ide_status: Option<(bool, String)>,
-    /// Open Design projects found under the home directory.
+    /// Found under the home directory.
     ide_projects: Vec<std::path::PathBuf>,
     ide_scanning: bool,
-    /// Last outcome of the start-at-login toggle.
     login_status: Option<(bool, String)>,
-    /// The release check, shared with the tray so both see the same verdict.
+    /// Shared with the tray so both see the same verdict.
     updates: Entity<UpdateStore>,
-    /// Outcome of an attempted brew upgrade.
     upgrade_status: Option<(bool, String)>,
     focus: FocusHandle,
 }
@@ -107,13 +103,10 @@ impl SettingsPage {
         }
     }
 
-    /// Asks the release feed whether a newer version exists, off the UI thread.
     pub fn check_for_updates(&mut self, cx: &mut Context<Self>) {
         self.updates.update(cx, |updates, cx| updates.check(cx));
     }
 
-    /// Upgrades through Homebrew, when this is a Homebrew install with brew
-    /// present.
     pub fn upgrade(&mut self, cx: &mut Context<Self>) {
         let paths = crate::services::paths::Paths::from_env();
 
@@ -150,7 +143,6 @@ impl SettingsPage {
         .detach();
     }
 
-    /// Which channel this copy came from.
     pub fn channel(&self) -> InstallChannel {
         update::install_channel()
     }
@@ -194,7 +186,6 @@ impl SettingsPage {
         format!("{}/v1", self.store.read(cx).proxy_url())
     }
 
-    /// Configures Continue or Zed. Blocking file work runs off the UI thread.
     pub fn write_ide(&mut self, target: IdeTarget, cx: &mut Context<Self>) {
         let endpoint = self.endpoint(cx);
         let paths = crate::services::paths::Paths::from_env();
@@ -224,7 +215,6 @@ impl SettingsPage {
         .detach();
     }
 
-    /// Scans the home directory for Open Design projects, off the UI thread.
     pub fn detect_ide_projects(&mut self, cx: &mut Context<Self>) {
         if self.ide_scanning {
             return;
@@ -293,7 +283,6 @@ impl SettingsPage {
         }
     }
 
-    /// Read-only view of what the file holds, for tests and for the summary line.
     pub fn proxy_port(&self, cx: &App) -> u16 {
         self.store.read(cx).port()
     }
@@ -423,7 +412,6 @@ impl SettingsPage {
         )
     }
 
-    /// Version and update affordance.
     fn update_section(&self, cx: &mut Context<Self>) -> AnyElement {
         let channel = self.channel();
         let updates = self.updates.read(cx);
@@ -510,7 +498,6 @@ impl SettingsPage {
         )
     }
 
-    /// Starts the app when the session starts.
     fn login_section(&self, cx: &mut Context<Self>) -> AnyElement {
         let state = self.login_state();
         let enabled = state.is_enabled();
@@ -565,7 +552,6 @@ impl SettingsPage {
         )
     }
 
-    /// Configures the editors and tools that talk to the proxy.
     fn ide_section(&self, cx: &mut Context<Self>) -> AnyElement {
         let endpoint = self.endpoint(cx);
         let mut body = v_flex()

@@ -6,13 +6,11 @@
 
 use jiff::{SignedDuration, Timestamp};
 
-/// A recurring spend limit for the current period.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Budget {
     pub limit_usd: f64,
     pub spent_usd: f64,
     pub tokens_used: u64,
-    /// When the current period resets.
     pub period_end: Timestamp,
 }
 
@@ -33,7 +31,6 @@ impl Budget {
         }
     }
 
-    /// Orange indicator threshold.
     pub fn is_near_limit(&self) -> bool {
         self.used_fraction() >= 0.8
     }
@@ -42,7 +39,6 @@ impl Budget {
         self.spent_usd >= self.limit_usd
     }
 
-    /// "resets in 3h 12m", or "resetting" once the period has passed.
     pub fn reset_label(&self, now: Timestamp) -> String {
         let remaining = self.period_end.duration_since(now);
         if remaining.is_negative() {
@@ -57,7 +53,6 @@ impl Budget {
     }
 }
 
-/// A one-time bonus allowance, spent before the recurring budget.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Grant {
     pub id: String,
@@ -82,7 +77,6 @@ impl Grant {
         }
     }
 
-    /// True when the grant expires inside the warning window, or has already.
     pub fn is_expiring_soon(&self, now: Timestamp) -> bool {
         self.expires_at
             .is_some_and(|expires| expires.duration_since(now) < SignedDuration::from_hours(24 * 7))
@@ -92,7 +86,6 @@ impl Grant {
         self.spent_usd >= self.amount_usd
     }
 
-    /// Display name, falling back when the issuer left the reason blank.
     pub fn display_label(&self) -> &str {
         if self.reason.is_empty() {
             "Grant"
@@ -102,7 +95,6 @@ impl Grant {
     }
 }
 
-/// Budget plus grants, the pair the dashboard renders as a waterfall.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Allowance {
     pub budget: Option<Budget>,
@@ -117,7 +109,6 @@ impl Allowance {
             .map_or(grant_remaining, |b| b.remaining_usd() + grant_remaining)
     }
 
-    /// Grants that still have money left and have not expired.
     pub fn active_grants(&self, now: Timestamp) -> impl Iterator<Item = &Grant> {
         self.grants.iter().filter(move |grant| {
             !grant.is_exhausted()

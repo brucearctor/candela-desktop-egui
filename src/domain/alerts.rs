@@ -9,9 +9,7 @@ use super::budget::Budget;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Threshold {
-    /// 80% of the limit.
     NearLimit,
-    /// The limit is exhausted.
     Exhausted,
 }
 
@@ -46,7 +44,6 @@ impl Threshold {
     }
 }
 
-/// Remembers which crosses have already been announced.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AlertState {
     /// The period these announcements belong to, as a reset instant.
@@ -55,8 +52,6 @@ pub struct AlertState {
 }
 
 impl AlertState {
-    /// Returns the thresholds to announce now, and records them.
-    ///
     /// A new period clears the slate first: a fresh day owes the reader a fresh
     /// warning, and carrying yesterday's "already told them" would silence it.
     pub fn evaluate(&mut self, budget: &Budget) -> Vec<Threshold> {
@@ -80,7 +75,6 @@ impl AlertState {
         due
     }
 
-    /// What has already been announced for the current period.
     pub fn fired(&self) -> &[Threshold] {
         &self.fired
     }

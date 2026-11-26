@@ -3,8 +3,6 @@
 //! A tray icon cannot be screenshotted from a headless check, so this prints the
 //! thing a panel would read instead: the registered name, the item's properties,
 //! and its menu entries.
-//!
-//! cargo run --example tray-probe
 
 use std::process::Command;
 use std::sync::{Arc, Mutex};

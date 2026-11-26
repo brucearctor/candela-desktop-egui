@@ -1,8 +1,8 @@
 //! Dashboard: usage and cost over time, with range, scope and model filters.
 //!
-//! The stat cards compare the later half of the window against the earlier half,
-//! which is what the Flutter app did. The label says "vs earlier 7d" for that
-//! reason: it is not a query against the previous week.
+//! The stat cards compare the later half of the window against the earlier half.
+//! The label says "vs earlier 7d" for that reason: it is not a query against the
+//! previous week.
 
 use gpui_kit::component::button::Button;
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -21,7 +21,6 @@ use crate::ui::store::DashboardStore;
 use crate::ui::theme;
 use crate::ui::widgets;
 
-/// Header controls: scope, model filter, range, refresh.
 fn controls(store: &Entity<DashboardStore>, dashboard: &Dashboard, cx: &App) -> AnyElement {
     let team = store.read(cx).is_team_mode();
     let mut row = h_flex().items_center().gap_2();
@@ -359,8 +358,6 @@ mod tests {
     // re-import GPUI's `test` macro over the builtin attribute.
     #[test]
     fn a_team_backend_badges_as_team_and_solo_as_solo() {
-        // The badge text is what tells a reader whether the numbers are local.
-        // Asserted through the same strings the UI uses.
         assert!(!crate::domain::config::Mode::Solo.is_team());
         assert!(crate::domain::config::Mode::Team.is_team());
     }

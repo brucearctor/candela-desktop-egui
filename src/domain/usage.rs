@@ -1,13 +1,9 @@
-//! Token and cost telemetry: the shapes the dashboard renders, and the pure
-//! aggregation that turns raw spans into summary numbers.
-
 use jiff::Timestamp;
 
 /// Seconds in a day. UTC days are always this long, which is what lets
 /// [`TimeRange::TodayUtc`] snap without a timezone database lookup.
 const DAY_SECS: i64 = 86_400;
 
-/// One completed model call, as reported by the local proxy.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpanRecord {
     pub span_id: String,
@@ -19,7 +15,6 @@ pub struct SpanRecord {
     pub total_tokens: u64,
     pub cost_usd: f64,
     pub duration_ms: f64,
-    /// Tokens served from the provider's prompt cache.
     pub cache_read_tokens: u64,
     pub cache_creation_tokens: u64,
     pub status: SpanStatus,
@@ -61,7 +56,6 @@ pub struct TimeSeriesPoint {
     pub value: f64,
 }
 
-/// The headline numbers on the dashboard's stat cards.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UsageSummary {
     pub total_calls: u64,
@@ -80,7 +74,6 @@ impl UsageSummary {
     }
 }
 
-/// One row of the per-model breakdown.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModelBreakdown {
     pub model: String,
@@ -112,8 +105,6 @@ impl ModelBreakdown {
     }
 }
 
-/// The window the dashboard reports on.
-///
 /// [`TimeRange::TodayUtc`] is deliberately not "the last 24 hours": it matches
 /// the web dashboard and the budget reset period, both of which are UTC days.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -137,8 +128,6 @@ impl TimeRange {
         }
     }
 
-    /// Start of the window, given "now".
-    ///
     /// UTC midnight is computed by flooring epoch seconds, so this never needs
     /// a timezone database and is total for every timestamp.
     pub fn start(self, now: Timestamp) -> Timestamp {
@@ -155,8 +144,6 @@ impl TimeRange {
     }
 }
 
-/// Aggregates raw spans into the headline summary.
-///
 /// Chart series are left empty: they are bucketed per range by the caller that
 /// knows the range, so this stays independent of the window.
 pub fn summarize(spans: &[SpanRecord]) -> UsageSummary {
@@ -180,7 +167,6 @@ pub fn summarize(spans: &[SpanRecord]) -> UsageSummary {
     summary
 }
 
-/// Totals plus the three chart series for a window.
 pub fn summarize_window(spans: &[SpanRecord], range: TimeRange, now: Timestamp) -> UsageSummary {
     let mut summary = summarize(spans);
     summary.cost_over_time = super::series::series(spans, range, now, |span| span.cost_usd);
@@ -190,7 +176,6 @@ pub fn summarize_window(spans: &[SpanRecord], range: TimeRange, now: Timestamp) 
     summary
 }
 
-/// Spans inside a window, newest first.
 pub fn window(spans: &[SpanRecord], range: TimeRange, now: Timestamp) -> Vec<SpanRecord> {
     let start = range.start(now);
     let mut out: Vec<SpanRecord> = spans
@@ -202,8 +187,6 @@ pub fn window(spans: &[SpanRecord], range: TimeRange, now: Timestamp) -> Vec<Spa
     out
 }
 
-/// Totals and series for one model, or the whole window when `model` is `None`.
-///
 /// The model filter is a view of the same fetch, not a second request: the rows
 /// and the cards cannot disagree about what was fetched.
 pub fn summarize_window_for(
@@ -225,8 +208,6 @@ pub fn summarize_window_for(
     }
 }
 
-/// Groups spans by model, sorted by cost descending so the expensive rows are
-/// the ones a reader sees first.
 pub fn breakdown_by_model(spans: &[SpanRecord]) -> Vec<ModelBreakdown> {
     let mut groups: Vec<ModelBreakdown> = Vec::new();
 

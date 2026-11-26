@@ -1,5 +1,3 @@
-//! In-app search, driven through the page entity.
-
 use candela_desktop::domain::dashboard::TelemetrySnapshot;
 use candela_desktop::domain::usage::{SpanRecord, SpanStatus};
 use candela_desktop::ui::pages::search::SearchPage;

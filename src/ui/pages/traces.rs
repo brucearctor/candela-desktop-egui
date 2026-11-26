@@ -60,7 +60,6 @@ impl TracesPage {
         }
     }
 
-    /// Replaces the free-text query. The input box calls this on every change.
     pub fn set_query(&mut self, query: String, cx: &mut Context<Self>) {
         self.filter.query = query;
         cx.notify();
@@ -78,7 +77,6 @@ impl TracesPage {
         (self.sort, self.descending)
     }
 
-    /// Rows the table currently shows.
     pub fn visible_rows(&self, cx: &App) -> Vec<SpanRecord> {
         let spans = self
             .store

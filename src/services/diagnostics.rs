@@ -1,8 +1,7 @@
 //! The checks behind the Diagnostics page.
 //!
 //! Every check answers one question a user can act on, and reports the reason
-//! rather than a bare red dot. The sequence is deliberately ordered from "is the
-//! app even pointed at a proxy" to "can the providers it names be reached".
+//! rather than a bare red dot.
 
 use std::io::Read;
 use std::path::Path;
@@ -81,7 +80,6 @@ pub fn run() -> Report {
     Report { entries, config }
 }
 
-/// Is anything answering on the proxy port, and does it serve traces?
 fn proxy_check(config: &CandelaConfig) -> DiagnosticEntry {
     let url = format!("{}/_local/api/traces?limit=1", config.local_base_url());
 
@@ -107,7 +105,6 @@ fn proxy_check(config: &CandelaConfig) -> DiagnosticEntry {
     }
 }
 
-/// Local runtimes the config names, probed on their own ports.
 fn provider_checks(config: &CandelaConfig, _paths: &Paths) -> Vec<DiagnosticEntry> {
     let mut entries = Vec::new();
 
@@ -142,7 +139,6 @@ fn provider_checks(config: &CandelaConfig, _paths: &Paths) -> Vec<DiagnosticEntr
     entries
 }
 
-/// Is the CLI this app drives actually installed?
 fn cli_check(paths: &Paths) -> DiagnosticEntry {
     let Some(path_var) = std::env::var_os("PATH") else {
         return DiagnosticEntry::fail("Candela CLI", "PATH is not set");
@@ -230,8 +226,6 @@ fn truncate(text: &str, limit: usize) -> String {
     out
 }
 
-/// Parses an ADC file's identity fields. Pure, so the shape is testable without
-/// credentials on disk.
 pub fn adc_identity(json: &str) -> Option<String> {
     let value: serde_json::Value = serde_json::from_str(json).ok()?;
     let kind = value.get("type").and_then(|value| value.as_str())?;
@@ -244,7 +238,6 @@ pub fn adc_identity(json: &str) -> Option<String> {
     Some(format!("{kind} · {identity}"))
 }
 
-/// True when a path looks like an existing regular file.
 pub fn file_exists(path: &Path) -> bool {
     path.is_file()
 }

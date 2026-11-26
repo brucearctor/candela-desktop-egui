@@ -11,7 +11,6 @@ use yaml_edit::{Document, Mapping};
 use crate::domain::config::{CacheTtl, CachingMode};
 use crate::services::config::ConfigError;
 
-/// A config file that has been read, edited, and written back.
 pub fn apply<F>(path: &Path, edit: F) -> Result<(), ConfigError>
 where
     F: FnOnce(&Mapping),
@@ -39,8 +38,6 @@ where
     write_atomic(path, &document.to_string())
 }
 
-/// Writes through a temporary file in the same directory, then renames.
-///
 /// A half-written config is worse than a failed save: the CLI reads this file on
 /// startup, and a truncated one makes every provider look unconfigured.
 fn write_atomic(path: &Path, contents: &str) -> Result<(), ConfigError> {
@@ -68,8 +65,6 @@ fn write_atomic(path: &Path, contents: &str) -> Result<(), ConfigError> {
     })
 }
 
-/// Edits a child mapping, creating it when absent.
-///
 /// A newly created mapping must be filled *before* it is attached: attaching an
 /// empty one and mutating it afterwards renders `key: {}`, because the parent has
 /// already serialised the empty node.
@@ -96,7 +91,6 @@ pub fn set_auto_start_proxy(path: &Path, enabled: bool) -> Result<(), ConfigErro
     apply(path, |root| root.set("auto_start_proxy", enabled))
 }
 
-/// Writes the canonical nested keys the CLI reads today.
 pub fn set_caching_mode(path: &Path, mode: CachingMode) -> Result<(), ConfigError> {
     apply(path, |root| {
         edit_child(root, "vertex_ai", |vertex| {
@@ -130,8 +124,6 @@ pub fn set_optimizations(
     })
 }
 
-/// Switches to team mode by writing `remote` and `audience`, or back to a solo
-/// mode by removing both.
 pub fn set_mode(
     path: &Path,
     remote: Option<&str>,
@@ -193,7 +185,6 @@ vertex_ai:
 
         assert!(after.contains("# Candela configuration"));
         assert!(after.contains("port: 9090"), "{after}");
-        // The inline comment on the edited line survives.
         assert!(after.contains("# local proxy port"), "{after}");
         assert!(after.contains("claude-opus-4"));
         assert!(after.contains("project: my-project"));

@@ -10,7 +10,6 @@
 
 use crate::domain::process::{ManagedProcess, ProcessState};
 
-/// What a menu item asks the app to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrayAction {
     Show,
@@ -44,7 +43,6 @@ impl TrayAction {
     }
 }
 
-/// One row of the menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TrayEntry {
     /// A runtime's state. Disabled: it reports, it does not act.
@@ -66,7 +64,6 @@ impl TrayEntry {
     }
 }
 
-/// The state half of a runtime row: `● Running :11434`, `✖ Error`, and so on.
 pub fn state_label(process: &ManagedProcess) -> String {
     match process.state {
         ProcessState::Running => format!("● Running :{}", process.port),
@@ -89,8 +86,6 @@ pub fn status_line(process: &ManagedProcess) -> String {
     )
 }
 
-/// The whole menu, top to bottom.
-///
 /// The separators are where the Flutter tray put them, which is why some are
 /// unconditional: the process list is never empty in practice, because the proxy
 /// always has a row. Without an update the two separators around the update slot

@@ -32,18 +32,14 @@ pub struct DashboardStore {
     /// Incremented per fetch so a response for a range the user already left
     /// cannot overwrite the current one.
     fetch_id: u64,
-    /// Model filter for the dashboard's cards and charts.
     selected_model: Option<String>,
-    /// Set while a team-mode allowance fetch is in flight.
     allowance_in_flight: bool,
-    /// Which budget thresholds have already been announced this period.
     alerts: crate::domain::alerts::AlertState,
-    /// Where alerts go. Swappable so the alert path is testable.
+    /// Swappable so the alert path is testable.
     notifier: std::sync::Arc<dyn Notifier>,
 }
 
 impl DashboardStore {
-    /// Reads the real config and points at the proxy it names.
     pub fn new(_cx: &mut Context<Self>) -> Self {
         let (config, warnings) = match ConfigStore::new(Paths::from_env()).load() {
             Ok(loaded) => (loaded, Vec::new()),
@@ -92,7 +88,6 @@ impl DashboardStore {
         }
     }
 
-    /// Sends alerts through `notifier` instead of the desktop.
     pub fn with_notifier(mut self, notifier: std::sync::Arc<dyn Notifier>) -> Self {
         self.notifier = notifier;
         self
@@ -146,7 +141,6 @@ impl DashboardStore {
         cx.notify();
     }
 
-    /// The proxy port this store talks to.
     pub fn port(&self) -> u16 {
         self.config.config.port
     }
@@ -188,7 +182,6 @@ impl DashboardStore {
         cx.notify();
     }
 
-    /// The summary for the selected model, or the whole window.
     pub fn filtered_summary(&self) -> Option<crate::domain::usage::UsageSummary> {
         self.summary_for(self.dashboard.range)
     }
@@ -221,7 +214,6 @@ impl DashboardStore {
         usage::breakdown_by_model(&spans)
     }
 
-    /// Requests a refresh unless one is already running.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         if !self.dashboard.begin_fetch() {
             return;
@@ -241,8 +233,6 @@ impl DashboardStore {
         cx.spawn(async move |this, cx| {
             let outcome = task.await;
             this.update(cx, |this, cx| {
-                // A newer fetch owns the state now; this answer is for a window
-                // the user has already left.
                 if this.fetch_id != fetch_id {
                     return;
                 }
@@ -293,7 +283,6 @@ impl DashboardStore {
         &self.alerts
     }
 
-    /// Replaces the notifier for a test or a headless run.
     pub fn alerts_mut(&mut self) -> &mut crate::domain::alerts::AlertState {
         &mut self.alerts
     }

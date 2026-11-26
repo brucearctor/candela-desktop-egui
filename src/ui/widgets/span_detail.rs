@@ -34,8 +34,6 @@ pub fn status_badge(status: SpanStatus, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// Green under a second, amber under five, red beyond. Same thresholds as the
-/// Flutter latency bars.
 pub fn latency_color(ms: f64, cx: &App) -> Hsla {
     if ms < 1_000.0 {
         cx.theme().success
@@ -46,7 +44,6 @@ pub fn latency_color(ms: f64, cx: &App) -> Hsla {
     }
 }
 
-/// Four columns of facts plus a latency bar, matching the Flutter detail row.
 pub fn span_detail(span: &SpanRecord, cx: &App) -> AnyElement {
     let column = |title: &'static str, rows: Vec<(&'static str, String)>, cx: &App| {
         v_flex()

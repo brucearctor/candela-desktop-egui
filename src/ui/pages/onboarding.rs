@@ -99,7 +99,6 @@ impl OnboardingPage {
         cx.notify();
     }
 
-    /// What the wizard would write, given the current choices.
     pub fn first_run(&self, cx: &App) -> FirstRun {
         let port = self
             .port_input
@@ -118,7 +117,6 @@ impl OnboardingPage {
         }
     }
 
-    /// Writes the config and hands control back to the shell.
     pub fn finish(&mut self, cx: &mut Context<Self>) {
         let first_run = self.first_run(cx);
         let path = self.store.read(cx).config().path.clone();
@@ -420,8 +418,6 @@ mod tests {
 
     #[test]
     fn the_wizard_has_three_ordered_steps() {
-        // The nav buttons walk Welcome → Providers → Review; a step inserted
-        // without a matching arm would strand the reader.
         let steps = [Step::Welcome, Step::Providers, Step::Review];
         assert_eq!(steps.len(), 3);
         assert_ne!(Step::Welcome, Step::Review);

@@ -46,8 +46,6 @@ impl Version {
         })
     }
 
-    /// Semver precedence: numbers first, then a release outranks its
-    /// pre-releases, then identifiers compared numerically when both are numeric.
     pub fn is_newer_than(&self, other: &Self) -> bool {
         match (self.major, self.minor, self.patch).cmp(&(other.major, other.minor, other.patch)) {
             std::cmp::Ordering::Greater => return true,
@@ -85,7 +83,6 @@ fn compare_pre(left: &[String], right: &[String]) -> std::cmp::Ordering {
     left.len().cmp(&right.len())
 }
 
-/// Trims and strips a leading `v`, the spelling used by git tags.
 pub fn clean(raw: &str) -> String {
     let trimmed = raw.trim();
     let without_v = trimmed
@@ -96,8 +93,6 @@ pub fn clean(raw: &str) -> String {
     without_v.to_owned()
 }
 
-/// Whether `candidate` is newer than `current`.
-///
 /// An unparsable version is never newer: a bad tag must not prompt an upgrade
 /// into something unknown.
 pub fn is_newer(candidate: &str, current: &str) -> bool {

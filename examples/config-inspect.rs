@@ -1,8 +1,6 @@
 //! Prints what the app sees when it reads the config, so a mismatch between
 //! "the CLI works" and "the app says it is unconfigured" is one command to
 //! diagnose.
-//!
-//! cargo run --example config-inspect [path]
 
 use candela_desktop::services::config::ConfigStore;
 use candela_desktop::services::paths::Paths;

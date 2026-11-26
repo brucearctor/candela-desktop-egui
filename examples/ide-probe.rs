@@ -1,7 +1,5 @@
 //! Writes the three IDE configs into a throwaway home and prints the files, so the
 //! merge can be inspected without touching a real Continue or Zed install.
-//!
-//! cargo run --example ide-probe
 
 use std::path::Path;
 

@@ -1,8 +1,6 @@
 //! Exercises start-at-login against a throwaway home, so the entry's contents and
 //! the foreign-file protection can be inspected without changing this machine's
 //! login behaviour.
-//!
-//! cargo run --example autostart-probe
 
 use std::path::Path;
 

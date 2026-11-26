@@ -1,5 +1,3 @@
-//! The first-run wizard, driven through the page entity it exposes.
-
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -12,7 +10,6 @@ use gpui_kit::{
     prelude::*,
 };
 
-/// A window whose only job is to own the page entity.
 struct Harness {
     page: Entity<OnboardingPage>,
 }
@@ -45,7 +42,6 @@ fn boot(
     let flag = completed.clone();
 
     let (harness, cx) = cx.add_window_view(move |window, cx| {
-        // A store pointed at a path with no file: exactly the first run.
         let store = cx.new(|_| {
             DashboardStore::with_api(
                 LocalApi::with_base_url("http://127.0.0.1:1"),

@@ -15,12 +15,9 @@ pub const LAUNCH_AGENT_LABEL: &str = "com.candelahq.candela-desktop";
 /// mistaken for one we wrote.
 pub const MARKER: &str = "X-Candela-Desktop=true";
 
-/// What is currently on disk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AutostartState {
-    /// No entry: the app does not start at login.
     Absent,
-    /// One of ours, enabled.
     Enabled,
     /// A file at our path that this app did not write. Left alone.
     Foreign,
@@ -40,8 +37,6 @@ impl AutostartState {
     }
 }
 
-/// Renders the entry.
-///
 /// `Exec` is the absolute path of this binary, quoted because a home directory may
 /// contain spaces. `Hidden=false` is explicit because some desktop environments
 /// honour a stale `Hidden=true` over the file's presence.
@@ -59,12 +54,10 @@ pub fn desktop_entry(exec: &str, name: &str) -> String {
     )
 }
 
-/// Whether a .desktop file's contents were written by this app.
 pub fn is_ours(contents: &str) -> bool {
     contents.lines().any(|line| line.trim() == MARKER)
 }
 
-/// The `Exec` line's target, for the settings page to show what would launch.
 pub fn exec_target(contents: &str) -> Option<String> {
     let line = contents.lines().find(|line| line.starts_with("Exec="))?;
 
@@ -77,8 +70,6 @@ pub fn launch_agent_name() -> String {
     format!("{LAUNCH_AGENT_LABEL}.plist")
 }
 
-/// Renders the launchd property list that starts the app at login.
-///
 /// `RunAtLoad` is what "at login" means to launchd. `KeepAlive` is deliberately
 /// absent: the user can quit from the tray, and the app must not resurrect
 /// itself. `--tray-only` matches the Linux entry, so a login start does not pop a
@@ -108,15 +99,12 @@ pub fn launch_agent(exec: &str, label: &str) -> String {
     )
 }
 
-/// Whether a plist was written by this app.
-///
 /// The marker is a comment rather than a key on purpose: launchd rejects unknown
 /// top-level keys on some versions, and a comment cannot change what it does.
 pub fn launch_agent_is_ours(contents: &str) -> bool {
     contents.contains(MARKER)
 }
 
-/// The executable a LaunchAgent would start, for the settings page.
 pub fn launch_agent_program(contents: &str) -> Option<String> {
     let after = contents.split("<key>ProgramArguments</key>").nth(1)?;
     let start = after.find("<string>")? + "<string>".len();

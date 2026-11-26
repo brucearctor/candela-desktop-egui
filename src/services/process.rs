@@ -25,14 +25,12 @@ fn expect_error(result: Result<Spawned, SpawnError>) -> SpawnError {
     }
 }
 
-/// The log a spawned process writes into, shared with reader threads.
 pub type LogSink = Arc<Mutex<VecDeque<String>>>;
 
 pub fn log_sink() -> LogSink {
     Arc::new(Mutex::new(VecDeque::new()))
 }
 
-/// A process this app started, plus the sink its output lands in.
 pub struct Spawned {
     pub child: Child,
     pub log: LogSink,
@@ -43,7 +41,6 @@ impl Spawned {
         Some(self.child.id())
     }
 
-    /// Drains whatever the readers have collected since the last call.
     pub fn drain_log(&self) -> Vec<String> {
         let Ok(mut sink) = self.log.lock() else {
             return Vec::new();
@@ -55,7 +52,6 @@ impl Spawned {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SpawnError {
-    /// This runtime is not startable from a command line.
     NotStartable,
     NotFound(String),
     Failed(String),
@@ -71,7 +67,6 @@ impl std::fmt::Display for SpawnError {
     }
 }
 
-/// Finds an executable on `PATH` plus the directories a GUI launch is missing.
 pub fn which(binary: &str, paths: &Paths) -> Option<std::path::PathBuf> {
     let mut dirs: Vec<std::path::PathBuf> = std::env::var_os("PATH")
         .map(|value| std::env::split_paths(&value).collect())
@@ -149,8 +144,6 @@ pub fn spawn(kind: RuntimeKind, port: u16, paths: &Paths) -> Result<Spawned, Spa
     Ok(Spawned { child, log })
 }
 
-/// One HTTP probe. Any answer counts as alive; only a connection failure or a
-/// timeout means "not there".
 pub fn is_healthy(url: &str) -> bool {
     let config = ureq::Agent::config_builder()
         .timeout_global(Some(HEALTH_TIMEOUT))
@@ -261,8 +254,6 @@ mod tests {
         assert!(!is_healthy("http://127.0.0.1:1/api/tags"));
     }
 
-    /// The whole lifecycle against a real child process: spawn, read its log,
-    /// answer its health probe, then stop it and confirm the port is closed.
     #[test]
     fn a_real_process_is_spawned_logged_health_checked_and_stopped() {
         if which("python3", &paths()).is_none() {

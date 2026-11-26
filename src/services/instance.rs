@@ -17,9 +17,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::services::paths::{PathError, Paths};
 
-/// What the second launch sends.
 const SHOW: &str = "show";
-/// What the primary answers.
 const ACK: &str = "ok";
 
 #[derive(Debug)]
@@ -39,22 +37,18 @@ impl std::fmt::Display for InstanceError {
 
 impl std::error::Error for InstanceError {}
 
-/// Result of asking for the singleton.
 pub enum Acquire {
-    /// This process owns the socket and should keep running.
     Primary(Primary),
     /// Another process owns it; this one asked to be shown and should exit.
     Secondary,
 }
 
-/// The owning side. Dropping it removes the socket so the next launch can start.
 pub struct Primary {
     path: PathBuf,
     pending_shows: Arc<AtomicUsize>,
 }
 
 impl Primary {
-    /// How many show requests arrived since the last call.
     pub fn take_show_requests(&self) -> usize {
         self.pending_shows.swap(0, Ordering::SeqCst)
     }
@@ -91,7 +85,6 @@ pub fn socket_path(paths: &Paths) -> Result<PathBuf, InstanceError> {
         .join("instance.sock"))
 }
 
-/// Tries to become the primary instance.
 pub fn acquire(paths: &Paths) -> Result<Acquire, InstanceError> {
     let path = socket_path(paths)?;
 
@@ -126,12 +119,11 @@ pub fn acquire(paths: &Paths) -> Result<Acquire, InstanceError> {
     }))
 }
 
-/// Asks the primary to show itself. `Ok(false)` when no primary is running.
+/// Returns `Ok(false)` when no primary is running.
 pub fn request_show(paths: &Paths) -> Result<bool, InstanceError> {
     let path = socket_path(paths)?;
     let mut stream = match UnixStream::connect(&path) {
         Ok(stream) => stream,
-        // No socket, or nothing listening: no primary to ask.
         Err(_) => return Ok(false),
     };
 
@@ -147,7 +139,6 @@ pub fn request_show(paths: &Paths) -> Result<bool, InstanceError> {
     Ok(reply.trim() == ACK)
 }
 
-/// True when something is listening and answering on `path`.
 fn is_live(path: &Path) -> bool {
     let Ok(stream) = UnixStream::connect(path) else {
         return false;

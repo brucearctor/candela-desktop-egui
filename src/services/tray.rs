@@ -19,10 +19,8 @@ use std::sync::{Arc, Mutex};
 use crate::domain::process::ManagedProcess;
 use crate::domain::tray::{self, TrayAction, TrayEntry};
 
-/// The square the tray icon is drawn into, in pixels.
 pub const ICON_SIZE: u32 = 22;
 
-/// What a click in the tray asks the app to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrayCommand {
     Show,
@@ -44,8 +42,6 @@ impl From<TrayAction> for TrayCommand {
     }
 }
 
-/// What the menu reports: the runtime rows, and the new version when the release
-/// check found one.
 #[derive(Clone, Debug, Default)]
 pub struct State {
     pub rows: Vec<ManagedProcess>,
@@ -88,14 +84,12 @@ impl RunningTray {
         self.icon.set_menu(Some(Box::new(macos::menu(&self.state))));
     }
 
-    /// The labels a panel would show, for tests and for the bus probe.
     pub fn menu_labels(&self) -> Vec<String> {
         let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         labels(&state)
     }
 }
 
-/// The labels of the menu a state produces. Shared by the tests and the probes.
 pub fn labels(state: &State) -> Vec<String> {
     let refs: Vec<&ManagedProcess> = state.rows.iter().collect();
     tray::menu(&refs, state.update.as_deref())
@@ -126,7 +120,7 @@ pub fn icon_rgba() -> Vec<u8> {
         pixels[offset + 3] = 255;
     };
 
-    // Body: 8..14 across, 10..20 down.
+    // Body.
     for y in 10..20 {
         for x in 8..14 {
             set(x, y);
@@ -182,8 +176,8 @@ mod linux {
             "Candela".to_owned()
         }
 
-        /// A themed icon name, with the candle as the fallback. Naming an icon the
-        /// theme does not have would draw an empty square on some panels.
+        /// A themed icon name: naming an icon the theme does not have would draw
+        /// an empty square on some panels.
         fn icon_name(&self) -> String {
             "applications-science".to_owned()
         }
@@ -196,8 +190,6 @@ mod linux {
             }
         }
 
-        /// Left click on the icon shows the window, which is what every panel's
-        /// users expect and what Flutter's tray did.
         fn activate(&mut self, _x: i32, _y: i32) {
             self.send(TrayAction::Show);
         }
@@ -250,7 +242,6 @@ mod macos {
     use tray_icon::menu::{Menu, MenuItem, PredefinedMenuItem};
     use tray_icon::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
-    /// Builds an `NSMenu` from the same entries Linux draws.
     pub fn menu(state: &Shared) -> Menu {
         let menu = Menu::new();
         let state = state.lock().unwrap_or_else(|error| error.into_inner());
@@ -319,7 +310,7 @@ mod macos {
             .with_icon(icon)
             // Template: the system tints the alpha channel to match the menu bar.
             .with_icon_as_template(true)
-            // Flutter's tray: left click shows the window, right click the menu.
+            // Left click shows the window, right click the menu.
             .with_menu_on_left_click(false)
             .build()
             .map_err(|error| format!("no tray: {error}"))?;

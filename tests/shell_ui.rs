@@ -1,5 +1,3 @@
-//! The shell's navigation, driven the way a user drives it.
-
 use candela_desktop::domain::config::CandelaConfig;
 use candela_desktop::services::config::{ConfigSource, LoadedConfig};
 use candela_desktop::ui::shell::{self, Page, Shell};

@@ -1,10 +1,3 @@
-//! The dashboard's fetch state machine.
-//!
-//! The polling rules used to live inside a Flutter notifier next to the widget
-//! tree, where the only way to test them was to pump a widget. They are pure
-//! here: given a clock, a TTL and a visible flag, the state decides whether a
-//! request may be issued.
-
 use std::sync::Arc;
 
 use jiff::{SignedDuration, Timestamp};
@@ -12,7 +5,6 @@ use jiff::{SignedDuration, Timestamp};
 use super::budget::Allowance;
 use super::usage::{ModelBreakdown, SpanRecord, TimeRange, UsageSummary};
 
-/// Whose data the dashboard shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum UserScope {
     #[default]
@@ -36,7 +28,6 @@ impl UserScope {
     }
 }
 
-/// One successful fetch.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TelemetrySnapshot {
     pub summary: UsageSummary,
@@ -74,10 +65,8 @@ pub struct Snapshot {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Phase {
-    /// Nothing has arrived for the current range and scope.
     Empty,
     Ready(Snapshot),
-    /// A refresh failed, but earlier data is still worth showing.
     Stale {
         snapshot: Snapshot,
         error: TelemetryError,
@@ -122,13 +111,12 @@ impl Dashboard {
         }
     }
 
-    /// True while a request is in flight. Distinct from "no data": a background
-    /// refresh keeps the previous numbers on screen.
+    /// Distinct from "no data": a background refresh keeps the previous numbers
+    /// on screen.
     pub fn is_fetching(&self) -> bool {
         self.in_flight
     }
 
-    /// Whether the screen is showing a first-load spinner rather than content.
     pub fn is_initial_load(&self) -> bool {
         self.in_flight && self.snapshot().is_none()
     }
@@ -271,7 +259,6 @@ mod tests {
         assert!(dashboard.should_fetch(now, ttl()));
         assert!(dashboard.begin_fetch());
         assert!(dashboard.is_initial_load());
-        // A second tick while the request is running must not double-fetch.
         assert!(!dashboard.begin_fetch());
         assert!(!dashboard.should_fetch(now, ttl()));
     }

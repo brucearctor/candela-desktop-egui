@@ -113,7 +113,6 @@ impl ModelsPage {
         cx.notify();
     }
 
-    /// Catalog rows after the search box and the sort column.
     pub fn catalog_rows(&self, cx: &App) -> Vec<CatalogEntry> {
         let Some(catalog) = self.catalog.read(cx).catalog() else {
             return Vec::new();
@@ -146,7 +145,6 @@ impl ModelsPage {
         rows
     }
 
-    /// Per-model usage for the current snapshot, cache included.
     pub fn usage_rows(&self, cx: &App) -> Vec<ModelUsage> {
         let spans = self
             .dashboard
@@ -422,7 +420,6 @@ impl ModelsPage {
             .into_any_element()
     }
 
-    /// The row's own numbers, joined with its list price where both exist.
     fn detail(&self, entry: &CatalogEntry, cx: &mut Context<Self>) -> AnyElement {
         let usage = self
             .usage_rows(cx)

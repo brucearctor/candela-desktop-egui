@@ -37,11 +37,8 @@ pub struct Hit {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Results {
-    /// Best first.
     pub hits: Vec<Hit>,
-    /// Model name and hit count, most hits first.
     pub by_model: Vec<(String, usize)>,
-    /// How many spans the query looked at, so a reader knows the scope.
     pub scanned: usize,
 }
 
@@ -63,8 +60,6 @@ impl SearchQuery {
     }
 }
 
-/// Runs the query over a snapshot of spans.
-///
 /// Ranking, not filtering, is the point: an exact id match beats a model
 /// substring, because someone pasting an id wants that row, not every row from
 /// the same model.
@@ -95,8 +90,7 @@ pub fn search(spans: &[SpanRecord], query: &SearchQuery) -> Results {
         }
     }
 
-    // Best field first, then newest. The sort is stable, so two rows with the
-    // same field keep the snapshot's newest-first order.
+    // Best field first, then newest.
     hits.sort_by(|a, b| {
         a.matched
             .cmp(&b.matched)
@@ -122,7 +116,6 @@ pub fn search(spans: &[SpanRecord], query: &SearchQuery) -> Results {
     }
 }
 
-/// The highest-priority field this span matches.
 fn best_match(span: &SpanRecord, needle: &str) -> Option<MatchField> {
     let contains = |value: &str| value.to_lowercase().contains(needle);
 

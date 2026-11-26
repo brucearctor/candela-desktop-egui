@@ -22,8 +22,8 @@ use crate::ui::theme;
 /// The band at the top of a page: title, subtitle, and whatever controls the
 /// page puts on the right.
 ///
-/// Pages own this band rather than the shell, because the Flutter app did: Today
-/// shows a date where Dashboard shows a mode badge.
+/// Pages own this band rather than the shell: Today shows a date where Dashboard
+/// shows a mode badge.
 pub fn page_header(
     title: &'static str,
     subtitle: Option<String>,
@@ -65,7 +65,6 @@ pub fn page_header(
         .into_any_element()
 }
 
-/// A bordered panel on the page background.
 pub fn panel(cx: &App) -> Div {
     div()
         .rounded_lg()
@@ -74,7 +73,6 @@ pub fn panel(cx: &App) -> Div {
         .bg(cx.theme().popover)
 }
 
-/// A small-caps label above a value.
 pub fn label(text: impl Into<SharedString>, cx: &App) -> Div {
     div()
         .text_xs()
@@ -82,9 +80,7 @@ pub fn label(text: impl Into<SharedString>, cx: &App) -> Div {
         .child(text.into())
 }
 
-/// The change badge on a stat card.
-///
-/// A `None` change renders nothing: no baseline means no claim.
+/// No baseline means no claim: the caller passes `None` and draws nothing.
 fn change_badge(percent: f64, cx: &App) -> Div {
     let (prefix, color) = if percent >= 0.0 {
         ("+", cx.theme().success)
@@ -102,7 +98,6 @@ fn change_badge(percent: f64, cx: &App) -> Div {
         .child(format!("{prefix}{percent:.1}%"))
 }
 
-/// One of the headline numbers.
 pub fn stat_card(
     title: &str,
     value: String,
@@ -163,7 +158,6 @@ pub fn stat_card(
         .into_any_element()
 }
 
-/// A zero-axis sparkline: shape only, no ticks, no tooltip.
 fn sparkline_chart(points: &[TimeSeriesPoint], color: Hsla) -> impl IntoElement {
     let data: Vec<TimeSeriesPoint> = points.to_vec();
 
@@ -180,7 +174,6 @@ fn sparkline_chart(points: &[TimeSeriesPoint], color: Hsla) -> impl IntoElement 
         .appear(false)
 }
 
-/// Everything a chart card needs to draw itself.
 pub struct ChartSpec<'a> {
     pub id: &'static str,
     pub title: &'static str,
@@ -193,7 +186,6 @@ pub struct ChartSpec<'a> {
     pub wide: bool,
 }
 
-/// A titled chart card.
 pub fn chart_card(spec: ChartSpec<'_>, cx: &App) -> AnyElement {
     let ChartSpec {
         id,
@@ -452,7 +444,6 @@ pub fn failure_state(error: &TelemetryError, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// A budget bar with the spent amount and the reset countdown.
 pub fn budget_bar(
     spent: f64,
     limit: f64,
@@ -490,7 +481,6 @@ pub fn budget_bar(
         .into_any_element()
 }
 
-/// Chart colours, matching the Flutter app's metric palette.
 pub fn chart_colors(cx: &App) -> (Hsla, Hsla, Hsla) {
     let palette = theme::Palette::for_mode(cx.theme().mode);
     (
