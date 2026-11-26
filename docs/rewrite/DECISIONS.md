@@ -147,18 +147,21 @@ The wizard takes the window instead of floating over the app: with no config the
 app has no port to poll and no providers to manage, so there is nothing behind it
 to show.
 
-## D15 — Team budget comes from the remote; team spans still come from the local proxy
+## D15 — Team budget comes through the proxy, and its missing fields are real
 
-`GetDashboardData` is called directly against the configured remote with the
-caller's token, because the local proxy serves only RuntimeService.
+`GetDashboardData` goes to the local proxy, which forwards it and injects the IAP
+and user credentials. D20 corrected the original belief that the app should call
+the remote directly.
 
 Three shapes the wire forced:
 
 - A missing budget context means no budget, not a zero budget. `$0 of $0` reads
   as an exhausted allowance.
 - Grants can arrive without a budget; that is a real configuration.
-- `BudgetGrant` carries no expiry, so a grant is treated as unexpiring rather
-  than given an invented deadline that would warn falsely.
+- The dashboard handler currently sends no grant expiry and no period fields, so
+  the client must not invent a countdown. The wire type does carry an expiry, and
+  the client maps it when it arrives. This replaced the earlier claim that the
+  type has no expiry.
 
 The usage summary and per-model rows are mapped now, so totals, series and the
 model table come from the server in team mode. There is no per-call series in the
@@ -428,3 +431,53 @@ Measured on the Azra backend after the fix: Dashboard 7d shows $9.86 / 540 calls
 13.0M in / 69.1k out; Today shows $9.83 / 529 calls / 12.8M in / 68.1k out, which
 match the backend's answers for those windows. The budget card still reports the
 server's `spent_usd` of $0.00; that is what the backend sends, not a display bug.
+
+## D28 — Budget truth over fabricated metadata
+
+The audit against the Dart client and the Go handler found nine divergences. The
+ones fixed here, in order of visible harm:
+
+- The server's budget context carries no `period_end`, so both clients fabricated
+  `now + 24h`. The label now says "resets daily at 00:00 UTC" when there is no
+  anchor, and `Budget::period_end` is `Option`.
+- Alert de-duplication no longer keys on that fabricated instant. A threshold
+  re-arms when spend falls back below it, which also covers a limit raised
+  mid-period. Without this, an 85%-spent budget re-fired every 60 s poll.
+- The server's `total_remaining_usd` is now kept and preferred over the client
+  recomputation, clamped to `[0, 1e9]`. The recomputation floors the budget at
+  zero and sums every grant, so it could disagree with the proxy's enforcement.
+- Grant `expires_at` is mapped from the wire instead of discarded.
+- Each grant row shows its own bar, `$spent / $amount`, percentage, expiry, and
+  issuer, as the Dart waterfall card did.
+- `team::fetch_allowance` was dead and is gone.
+
+Deliberately not done:
+
+- **Legacy RPC fallback.** Dart falls back to `GetMyUsage`/`GetModelBreakdown`
+  when `GetDashboardData` is Unimplemented. The current server implements it, and
+  the Dart fallback's budget path is already stale (today's `GetMyUsage` returns
+  no budget). A fallback would be dead code unless an old deployment is named;
+  it stays an open item.
+- **Reverting the Today headline to `budget.spentUsd`.** Dart preferred it, and
+  it reads `$0.00` on this backend because local-proxy traffic never charges the
+  budget. The headline keeps the local day's usage. That is a deliberate
+  divergence, recorded in D27.
+
+## D29 — Lists render only the visible slice
+
+Two defects made Traces and Search feel broken:
+
+- `refresh()` ran the local solo fetch in team mode as well. The local store is
+  empty, answers in under a millisecond, and its success published an empty solo
+  snapshot over the team one. The table blanked for the whole team round-trip,
+  every 60 s. Measured: empty state for 2.48 s and 2.40 s, 60.19 s apart, with no
+  error shown. `refresh()` now has one writer per mode.
+- Both tables rendered every row through `overflow_y_scrollbar`, and GPUI does not
+  cull clipped children, so a scroll frame pre-painted and painted all 200 rows.
+  Collapsed rows now go through `uniform_list` with a fixed 36 px height; only the
+  visible range is built. The inline expanded detail keeps the plain container,
+  because it changes the row height.
+
+After: a 72 s capture of the Traces table has no blank frames (lowest standard
+deviation 0.0868 against a 0.106 median), and the 60 s refresh peaks at 50 ms of
+CPU in a debug build where the old full rebuild cost 130–240 ms.

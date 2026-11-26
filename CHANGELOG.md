@@ -32,6 +32,12 @@ deleted; the old implementation remains in git history at `e93a8b4`.
 - Update check against the releases feed, with a `brew upgrade --cask` path
 
 ### Fixes
+- Team budget fields no longer invent data: an absent reset anchor reads "resets
+  daily at 00:00 UTC", the server's combined remaining figure is preferred, grant
+  expiry is mapped, and each grant shows its own spend bar. Budget alerts de-dup
+  by the spend crossing instead of a fabricated period instant.
+- Traces and Search only render the visible rows. The table no longer blanks for
+  seconds on every 60 s poll, because team mode has a single snapshot writer.
 - Team mode sends the selected time window and shows the server's own totals; the
   Dashboard previously summed one 50-span page and undercounted. Today now uses the
   local calendar day and its own backend query, so it no longer goes blank at the
