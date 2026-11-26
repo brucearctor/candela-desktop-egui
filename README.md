@@ -4,7 +4,7 @@ Native desktop app for [Candela](https://github.com/candelahq/candela) — the O
 LLM observability platform. Written in Rust with [GPUI](https://gpui.rs), the UI
 framework behind Zed.
 
-[![CI](https://github.com/candelahq/candela-desktop/actions/workflows/ci.yml/badge.svg)](https://github.com/candelahq/candela-desktop/actions/workflows/ci.yml)
+[![CI](https://github.com/kaioesa/candela-desktop-fastframe/actions/workflows/ci.yaml/badge.svg)](https://github.com/kaioesa/candela-desktop-fastframe/actions/workflows/ci.yaml)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
 ## Build and run
@@ -60,10 +60,13 @@ into the user's JSON. Existing entries and unrelated keys survive; running it
 twice does not grow the file.
 
 ### Desktop behaviour
-A StatusNotifierItem tray with Show and Quit, 80% and 100% budget notifications
-over D-Bus, start-at-login through the autostart directory (only its own entry is
-ever removed), and an update check with a `brew upgrade --cask` path for Homebrew
-installs.
+A tray menu that lists every runtime with its state and port, with Start All and Stop
+All, an Update Available entry that stops the runtimes before `brew upgrade --cask`,
+Show Window and Quit. Linux draws it as a StatusNotifierItem, macOS as a status item.
+Closing the window leaves the app in the tray instead of quitting, a second launch
+raises the running instance, and start-at-login writes a freedesktop entry or a
+launchd agent that starts hidden. Budget notifications at 80% and 100% go out over
+D-Bus on Linux and the system notification centre on macOS.
 
 ## Architecture
 
