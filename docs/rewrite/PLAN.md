@@ -116,9 +116,9 @@ Each row above is a commit. `git log --oneline` on `main` is the trail.
 - The local endpoint returns at most 200 spans covering the last seven days. A
   30-day view is a sample. Fixing it needs a server-side range/pagination
   parameter; until then the UI says so.
-- Team mode is ported, but it has only been exercised against the local fake
-  endpoint. Its path goes through the CLI's proxy, so a real team config is the
-  one thing this machine cannot fake.
+- Team mode is verified against the real Azra deployment through the CLI proxy
+  with IAP impersonation (2026-11-25). The commands, outputs and the one
+  environment-variable gotcha are in `TEAM-VERIFICATION.md`.
 - Nothing polls for window visibility yet, so a hidden window still ticks. The
   domain state machine already models it (`Dashboard::set_visible`).
 

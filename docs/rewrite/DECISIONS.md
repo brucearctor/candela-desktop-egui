@@ -359,3 +359,23 @@ channel is genuinely Homebrew:
 One deliberate copy: without an update the Dart menu produced two adjacent
 separators, and this menu does too. Tidying that would be a deviation from the copy,
 not a bug fix.
+
+## D25 — Team mode is verified against a real deployment
+
+The open question in D20 was whether the proxy path worked outside a fixture. It
+does: with the Azra config (`remote: https://candela.azratransfer.com`,
+`iap_service_account` set) and that machine's ADC, the CLI resolves
+`iap-impersonation`, the proxy fronts 35 remote models, and the app's Dashboard and
+Traces pages show the backend's own numbers through
+`DashboardService/GetDashboardData` and `TraceService/SearchSpans`.
+
+One operational detail is worth remembering because it looks like a credential
+failure: the CLI reads ADC from `CLOUDSDK_CONFIG` for `candela auth status`, but its
+proxy auth strategy goes through `google.FindDefaultCredentials`, which only honours
+`GOOGLE_APPLICATION_CREDENTIALS`. Without the second variable the proxy logs
+`failed to resolve auth strategy` and serves no team data, while `auth status` still
+says the credentials are valid.
+
+The app spawns the same real CLI for Start All, inheriting its environment, and Stop
+All closes the port, so the managed proxy and the manual one are the same process
+shape. Details and a snapshot of the data are in `TEAM-VERIFICATION.md`.
