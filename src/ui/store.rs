@@ -286,6 +286,16 @@ impl DashboardStore {
 
         self.fetch_id += 1;
         let fetch_id = self.fetch_id;
+
+        // One writer per mode. Running the local fetch in team mode published an
+        // empty solo snapshot over the team one whenever the local store had no
+        // spans, which blanked every list for the length of the team round-trip.
+        if let Some(base) = self.team_base() {
+            self.fetch_team(base, cx);
+            cx.notify();
+            return;
+        }
+
         let api = self.api.clone();
         let range = self.dashboard.range;
 
@@ -317,10 +327,6 @@ impl DashboardStore {
             .ok();
         })
         .detach();
-
-        if let Some(base) = self.team_base() {
-            self.fetch_team(base, cx);
-        }
 
         cx.notify();
     }

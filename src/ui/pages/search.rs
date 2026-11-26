@@ -141,6 +141,33 @@ impl Render for SearchPage {
                             "Search covers the spans in the current time window. Widen it on Today or Dashboard.",
                             cx,
                         )
+                    } else if expanded.is_none() {
+                        let hits = std::sync::Arc::new(results.hits.clone());
+                        let count = hits.len();
+                        // A match label only means something when there was a
+                        // query to match.
+                        let show_match = !self.query.text.trim().is_empty();
+                        v_flex()
+                            .flex_1()
+                            .w_full()
+                            .min_h_0()
+                            .child(
+                                div().flex_1().min_h_0().child(
+                                    uniform_list(
+                                        "search-rows",
+                                        count,
+                                        cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
+                                            range
+                                                .map(|index| {
+                                                    this.row(&hits[index], false, show_match, cx)
+                                                })
+                                                .collect::<Vec<_>>()
+                                        }),
+                                    )
+                                    .h_full(),
+                                ),
+                            )
+                            .into_any_element()
                     } else {
                         v_flex()
                             .flex_1()
@@ -151,8 +178,6 @@ impl Render for SearchPage {
                                 self.row(
                                     hit,
                                     expanded.as_deref() == Some(hit.span.span_id.as_str()),
-                                    // A match label only means something when
-                                    // there was a query to match.
                                     !self.query.text.trim().is_empty(),
                                     cx,
                                 )
@@ -247,7 +272,7 @@ impl SearchPage {
             .items_center()
             .gap_3()
             .px_3()
-            .py_2()
+            .h(px(52.))
             .rounded_md()
             .when(expanded, |this| this.bg(cx.theme().list_active))
             .hover(|this| this.bg(cx.theme().table_hover))

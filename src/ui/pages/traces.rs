@@ -114,13 +114,13 @@ impl TracesPage {
 impl Render for TracesPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rows = self.visible_rows(cx);
-        let all_spans = self
+        let data = self
             .store
             .read(cx)
             .dashboard()
             .snapshot()
-            .map(|snapshot| snapshot.data.spans.clone())
-            .unwrap_or_default();
+            .map(|snapshot| snapshot.data.clone());
+        let all_spans: &[SpanRecord] = data.as_ref().map_or(&[], |data| data.spans.as_slice());
         let dashboard = self.store.read(cx).dashboard().clone();
 
         v_flex()
@@ -130,7 +130,7 @@ impl Render for TracesPage {
                 "Traces",
                 Some(format!("{} of {} spans", rows.len(), all_spans.len())),
                 None,
-                self.controls(&all_spans, cx),
+                self.controls(all_spans, cx),
                 cx,
             ))
             .child(if dashboard.is_initial_load() {
@@ -154,6 +154,32 @@ impl Render for TracesPage {
                     "Traces appear once LLM calls flow through the proxy.",
                     cx,
                 )
+            } else if self.expanded.is_none() {
+                // Collapsed rows have a fixed height, so only the visible slice
+                // is built and painted. The inline detail makes a row taller, so
+                // that state keeps the plain scroll container.
+                let list_rows = std::sync::Arc::new(rows);
+                let count = list_rows.len();
+                v_flex()
+                    .flex_1()
+                    .w_full()
+                    .min_h_0()
+                    .child(self.header_row(cx))
+                    .child(
+                        div().flex_1().min_h_0().child(
+                            uniform_list(
+                                "traces-rows",
+                                count,
+                                cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
+                                    range
+                                        .map(|index| this.row(&list_rows[index], cx))
+                                        .collect::<Vec<_>>()
+                                }),
+                            )
+                            .h_full(),
+                        ),
+                    )
+                    .into_any_element()
             } else {
                 v_flex()
                     .flex_1()
@@ -344,7 +370,7 @@ impl TracesPage {
             .items_center()
             .gap_3()
             .px_6()
-            .py_2()
+            .h(px(36.))
             .border_b_1()
             .border_color(cx.theme().border)
             .bg(theme_band(cx))
@@ -370,7 +396,7 @@ impl TracesPage {
             .items_center()
             .gap_3()
             .px_6()
-            .py_2()
+            .h(px(36.))
             .border_b_1()
             .border_color(cx.theme().border)
             .when(expanded, |this| this.bg(cx.theme().list_active))
