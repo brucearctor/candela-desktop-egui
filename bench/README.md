@@ -68,10 +68,16 @@ the steady number, 251.6 and 261.7 ms.
 | Binary size | 843.0 MiB | requires Flutter SDK | same |
 | Scroll proxy | 35.5 % CPU, 17.92 ms CPU per notch | requires Flutter SDK | same |
 
+The script's scroll proxy lands on whatever page is showing (Settings in these
+runs), so it measures the cost of a notch generically. The table that motivated
+the work was measured separately with the same uinput wheel and `/proc` method:
+60 notches over the 200-row Traces table cost 240 ms of CPU in the release build,
+4.0 ms per notch, and 1.89 s in debug, about 31 ms per notch.
+
 The debug scroll cost is what the list fix was measured against: the old table
 laid out and painted all 200 rows on every scroll frame, where a full rebuild
 measured 130–240 ms. After virtualization and row caching the same path costs
-about 31 ms per frame in debug, and 2.5 ms per notch in release.
+about 31 ms per frame in debug, and 4.0 ms per notch on Traces in release.
 
 The Flutter column cannot be filled on this machine: `flutter` and `dart` are
 not installed, there is no built bundle in the sibling Flutter tree
