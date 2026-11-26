@@ -24,6 +24,8 @@ struct Row {
 pub struct ProcessStore {
     paths: Paths,
     rows: Vec<Row>,
+    /// From the config: start the proxy at launch when it is installed and down.
+    auto_start_proxy: bool,
     /// Show the log panel for this row.
     expanded_log: Option<RuntimeKind>,
     polling: bool,
@@ -42,9 +44,15 @@ impl ProcessStore {
         Self {
             paths: Paths::from_env(),
             rows,
+            auto_start_proxy: false,
             expanded_log: None,
             polling: false,
         }
+    }
+
+    /// Whether launch should bring the proxy up on its own.
+    pub fn set_auto_start_proxy(&mut self, enabled: bool) {
+        self.auto_start_proxy = enabled;
     }
 
     /// A store already reporting a state, for tests and screenshots.
@@ -58,6 +66,7 @@ impl ProcessStore {
                     spawned: None,
                 })
                 .collect(),
+            auto_start_proxy: false,
             expanded_log: None,
             polling: false,
         }
@@ -139,6 +148,29 @@ impl ProcessStore {
                     row.process.pid = None;
                     row.process.started_at = None;
                 }
+
+                // The Flutter app started the proxy at launch when the config
+                // asked for it and it was installed but down. Doing it here, on
+                // the observation, means a running proxy is never doubled.
+                if this.auto_start_proxy {
+                    let proxy = this
+                        .rows
+                        .iter()
+                        .find(|row| row.process.kind == RuntimeKind::Proxy)
+                        .map(|row| {
+                            (
+                                row.process.state,
+                                process::is_installed(RuntimeKind::Proxy, &this.paths),
+                            )
+                        });
+
+                    if let Some((state, installed)) = proxy
+                        && crate::domain::process::should_auto_start_proxy(true, state, installed)
+                    {
+                        this.start(RuntimeKind::Proxy, cx);
+                    }
+                }
+
                 cx.notify();
             })
             .ok();

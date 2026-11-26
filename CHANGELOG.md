@@ -16,6 +16,8 @@ deleted; the old implementation remains in git history at `e93a8b4`.
 - Team requests go through the local proxy, which injects the IAP and user tokens itself
 - First-run wizard that writes a config it can read back
 - Local runtime management: start, stop, logs, health polling
+- Starts the proxy at launch when `auto_start_proxy` is set (the default), as the
+  Flutter app did
 - One instance per machine; a second launch raises the running app
 - Closing the window leaves the app in the tray instead of quitting
 - Tray menu that lists each runtime with its state and port, with Start All,

@@ -379,3 +379,19 @@ says the credentials are valid.
 The app spawns the same real CLI for Start All, inheriting its environment, and Stop
 All closes the port, so the managed proxy and the manual one are the same process
 shape. Details and a snapshot of the data are in `TEAM-VERIFICATION.md`.
+
+## D26 — Auto-starting the proxy happens on the detection, not on a timer
+
+Flutter started the proxy in `initState` when `auto_start_proxy` was true, the proxy
+was installed, and it was not already running. The Rust app only detected, so a
+launch with the real Azra config left the dashboard empty until someone pressed Start
+All.
+
+`ProcessStore::detect` now starts the proxy when that observation says `Stopped`,
+using `should_auto_start_proxy(configured, installed, state)` and the real binary
+check. Doing it on the detection rather than at construction means a proxy that is
+already up is never doubled, and the same code covers the config reload after
+onboarding.
+
+Measured: proxy stopped, app launched, `:8181` listening after 2 s, the tray showing
+`● Running :8181`, and `GetDashboardData` answering 200 without any interaction.

@@ -175,7 +175,9 @@ impl Shell {
     pub fn process_store(store: &Entity<DashboardStore>, cx: &mut App) -> Entity<ProcessStore> {
         let config = store.read(cx).config().config.clone();
         let providers: Vec<String> = config.providers.iter().map(|p| p.name.clone()).collect();
-        cx.new(|_| ProcessStore::new(providers, config.port, config.lm_studio_port))
+        let mut processes = ProcessStore::new(providers, config.port, config.lm_studio_port);
+        processes.set_auto_start_proxy(config.auto_start_proxy);
+        cx.new(|_| processes)
     }
 
     /// A shell around an existing store. Tests use this so a window can be
@@ -283,8 +285,9 @@ impl Shell {
 
         let config = self.store.read(cx).config().config.clone();
         let providers: Vec<String> = config.providers.iter().map(|p| p.name.clone()).collect();
-        let processes =
-            cx.new(|_| ProcessStore::new(providers, config.port, config.lm_studio_port));
+        let mut processes = ProcessStore::new(providers, config.port, config.lm_studio_port);
+        processes.set_auto_start_proxy(config.auto_start_proxy);
+        let processes = cx.new(|_| processes);
         processes.update(cx, |store, cx| {
             store.detect(cx);
             store.start_polling(cx);

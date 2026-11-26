@@ -66,6 +66,23 @@ scope `Mine`; the curl used the service defaults. Both are the backend's answer.
 Traces shows `50 of 50 spans` of `gemini-3.8-flash` with per-span cost and latency,
 which is `TraceService.SearchSpans` through the same proxy.
 
+## Launch starts the proxy by itself
+
+The config does not set `auto_start_proxy`, so the parser's default (true) applies.
+With the proxy stopped and the app launched, no click was needed:
+
+```
+proxy up after 2s
+$ pgrep -af 'candela run'
+830282 /tmp/candela run
+tray: 🕯️ Candela Proxy ● Running :8181
+
+POST /candela.v1.DashboardService/GetDashboardData -> 200, same 19 traces / 529 calls
+```
+
+The rule lives next to the detection that justifies it: only a `Stopped` and
+installed proxy is started, so a proxy someone else is running is never doubled.
+
 ## The app manages the real proxy
 
 With the CLI binary reachable as `candela` on `PATH`, the tray's Start All and Stop All

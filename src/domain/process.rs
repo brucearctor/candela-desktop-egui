@@ -239,6 +239,15 @@ pub fn for_config(
     out
 }
 
+/// Whether launch should start the proxy without being asked.
+///
+/// The Flutter app did this when `auto_start_proxy` was true, the proxy was
+/// installed, and it was not already running. A proxy someone else started is
+/// reported running, so this never starts a second one.
+pub fn should_auto_start_proxy(configured: bool, state: ProcessState, installed: bool) -> bool {
+    configured && installed && state == ProcessState::Stopped
+}
+
 /// The runtimes Start All should start: every stopped one.
 ///
 /// Mirrors the Flutter tray. A stopped row is by definition installed, because
@@ -394,6 +403,18 @@ mod tests {
             .find(|row| row.kind == RuntimeKind::LmStudio)
             .unwrap();
         assert_eq!(lmstudio.port, 4321);
+    }
+
+    #[test]
+    fn the_proxy_starts_itself_only_when_configured_installed_and_stopped() {
+        assert!(should_auto_start_proxy(true, ProcessState::Stopped, true));
+        assert!(!should_auto_start_proxy(false, ProcessState::Stopped, true));
+        assert!(!should_auto_start_proxy(
+            true,
+            ProcessState::NotInstalled,
+            false
+        ));
+        assert!(!should_auto_start_proxy(true, ProcessState::Running, true));
     }
 
     #[test]
