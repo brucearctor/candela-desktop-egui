@@ -4,7 +4,7 @@ Native desktop app for [Candela](https://github.com/candelahq/candela) — the O
 LLM observability platform. Written in Rust with [GPUI](https://gpui.rs), the UI
 framework behind Zed.
 
-[![CI](https://github.com/kaioesa/candela-desktop-fastframe/actions/workflows/ci.yaml/badge.svg)](https://github.com/kaioesa/candela-desktop-fastframe/actions/workflows/ci.yaml)
+[![CI](https://github.com/kaioesa/candela-desktop-egui/actions/workflows/ci.yaml/badge.svg)](https://github.com/kaioesa/candela-desktop-egui/actions/workflows/ci.yaml)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
 ## Build and run

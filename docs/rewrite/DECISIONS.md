@@ -3,13 +3,14 @@
 One row per decision that a later reader would otherwise have to reverse-engineer
 from the diff. Newest last.
 
-## D1 — Work in `candela-desktop-fastframe`, keep Flutter as history only
+## D1 — Work in `candela-desktop-egui`, keep Flutter as history only
 
 The parent `candela-desktop` checkout still builds the shipped Flutter app. This
 tree is a copy without its `.git`, which was turned into a fresh repo whose first
-commit is the untouched Flutter tree. Every Rust step therefore diffs against the
-implementation it replaces, and the Flutter app stays buildable where it lives
-until the parity predicate holds.
+commit is the untouched Flutter tree. The repo was renamed from
+`candela-desktop-fastframe` on 2026-11-29, and GitHub redirects the old URL. Every
+Rust step therefore diffs against the implementation it replaces, and the Flutter
+app stays buildable where it lives until the parity predicate holds.
 
 Rejected: a branch in `candela-desktop`. A Rust rewrite in the same working tree
 makes `flutter run` impossible to use as a reference during the port.
