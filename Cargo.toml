@@ -52,6 +52,12 @@ buffa-build = "0.9"
 # behaviour is asserted in CI without a compositor.
 gpui-kit = { version = "0.11", features = ["test-support"] }
 
+[profile.dev]
+# Full debuginfo makes each GUI binary ~900 MB, and Cargo keeps one copy per
+# profile/feature hash forever. Line tables keep backtraces readable at a
+# fraction of the disk.
+debug = "line-tables-only"
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
