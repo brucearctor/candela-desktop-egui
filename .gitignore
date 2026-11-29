@@ -15,3 +15,22 @@ result
 
 # Debug logs written next to the config, kept out of the tree by convention.
 *.log
+
+# Local AI agent scaffolding, generated per machine: it embeds absolute paths
+# and repeats the same generated skills for every harness. It works on the
+# machine it was generated on and is not part of the app.
+.agents/
+.claude/
+.cursor/
+.gemini/
+.pi/
+.opencode/
+.vscode/
+.gortex/
+.github/skills/
+.github/copilot-instructions.md
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+.rules
+opencode.json
