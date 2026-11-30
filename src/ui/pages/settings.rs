@@ -391,6 +391,7 @@ impl SettingsPage {
         self.yaml_input
             .update(cx, |state, cx| state.set_value(raw, window, cx));
         self.yaml_dirty = false;
+        self.service_binary = install::detect(&Paths::from_env());
         self.sync_processes(cx);
         self.processes
             .update(cx, |processes, cx| processes.detect(cx));
