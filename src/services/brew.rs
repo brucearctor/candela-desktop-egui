@@ -41,7 +41,15 @@ impl std::error::Error for BrewError {}
 /// A GUI launch has a minimal `PATH`, which is why the known locations are tried
 /// before the environment: "brew not installed" when it is installed is the bug
 /// this prevents.
+///
+/// `CANDELA_BREW` is an explicit override for tests and scripted launches, which
+/// otherwise pick up the runner's real Homebrew instead of the fake one.
 pub fn resolve(paths: &Paths) -> Option<PathBuf> {
+    if let Some(explicit) = paths.env_var("CANDELA_BREW") {
+        let path = PathBuf::from(explicit);
+        return path.is_file().then_some(path);
+    }
+
     for candidate in KNOWN_PATHS {
         let path = PathBuf::from(candidate);
         if path.is_file() {
@@ -191,6 +199,7 @@ mod tests {
             [
                 ("HOME".to_owned(), dir.display().to_string()),
                 ("PATH".to_owned(), dir.join("bin").display().to_string()),
+                ("CANDELA_BREW".to_owned(), brew.display().to_string()),
             ],
             Platform::Linux,
         );
@@ -210,6 +219,12 @@ mod tests {
         if let Some(found) = resolve(&paths) {
             assert!(found.is_file());
         }
+    }
+
+    #[test]
+    fn an_explicit_brew_override_skips_the_host_install() {
+        let (brew, paths) = fake_brew("override", "#!/bin/sh\nexit 0\n");
+        assert_eq!(resolve(&paths).as_deref(), Some(brew.as_path()));
     }
 
     #[test]
