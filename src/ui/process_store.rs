@@ -25,6 +25,8 @@ pub struct ProcessStore {
     rows: Vec<Row>,
     /// From the config: start the proxy at launch when it is installed and down.
     auto_start_proxy: bool,
+    /// Given to the proxy as `CANDELA_CONFIG`, so it reads the file the app reads.
+    config_path: Option<std::path::PathBuf>,
     expanded_log: Option<RuntimeKind>,
     polling: bool,
 }
@@ -43,6 +45,7 @@ impl ProcessStore {
             paths: Paths::from_env(),
             rows,
             auto_start_proxy: false,
+            config_path: None,
             expanded_log: None,
             polling: false,
         }
@@ -50,6 +53,54 @@ impl ProcessStore {
 
     pub fn set_auto_start_proxy(&mut self, enabled: bool) {
         self.auto_start_proxy = enabled;
+    }
+
+    /// Points the proxy this store starts at the config the app is reading.
+    pub fn set_config_path(&mut self, path: impl Into<std::path::PathBuf>) {
+        let path = path.into();
+        self.config_path = (!path.as_os_str().is_empty()).then_some(path);
+    }
+
+    /// Re-reads the parts of the config that decide which rows exist and on
+    /// which port, after Settings writes them.
+    ///
+    /// A row this app is running keeps the port it was started with: changing
+    /// the number under a live process would describe something that is not
+    /// happening. The next start uses the new value.
+    pub fn configure(
+        &mut self,
+        providers: Vec<String>,
+        proxy_port: u16,
+        lm_studio_port: u16,
+        auto_start_proxy: bool,
+    ) {
+        self.auto_start_proxy = auto_start_proxy;
+
+        let wanted = for_config(&providers, proxy_port, lm_studio_port);
+        let kinds: std::collections::HashSet<RuntimeKind> =
+            wanted.iter().map(|process| process.kind).collect();
+
+        // A provider removed from the config loses its row unless this app is
+        // running it: dropping the handle would leave a process nothing can stop.
+        self.rows
+            .retain(|row| row.spawned.is_some() || kinds.contains(&row.process.kind));
+
+        for wanted in wanted {
+            match self
+                .rows
+                .iter_mut()
+                .find(|row| row.process.kind == wanted.kind)
+            {
+                Some(row) if row.spawned.is_none() => {
+                    row.process.port = wanted.port;
+                }
+                Some(_) => {}
+                None => self.rows.push(Row {
+                    process: wanted,
+                    spawned: None,
+                }),
+            }
+        }
     }
 
     /// A store already reporting a state, for tests and screenshots.
@@ -64,6 +115,7 @@ impl ProcessStore {
                 })
                 .collect(),
             auto_start_proxy: false,
+            config_path: None,
             expanded_log: None,
             polling: false,
         }
@@ -262,9 +314,10 @@ impl ProcessStore {
         cx.notify();
 
         let paths = self.paths.clone();
+        let config_path = self.config_path.clone();
         let task = cx
             .background_executor()
-            .spawn(async move { process::spawn(kind, port, &paths) });
+            .spawn(async move { process::spawn(kind, port, &paths, config_path.as_deref()) });
 
         cx.spawn(async move |this, cx| {
             let outcome = task.await;
@@ -427,5 +480,22 @@ mod tests {
             ProcessState::Stopped
         );
         assert_eq!(store.expanded_log(), None);
+    }
+
+    #[test]
+    fn configuring_again_retargets_ports_and_adds_the_new_providers() {
+        let mut store = ProcessStore::new(Vec::new(), 8181, 1234);
+        store.configure(vec!["ollama".to_owned()], 9191, 4321, true);
+
+        assert_eq!(store.row(RuntimeKind::Proxy).unwrap().port, 9191);
+        assert_eq!(store.row(RuntimeKind::Ollama).unwrap().port, 11434);
+        assert_eq!(
+            store.row(RuntimeKind::Ollama).unwrap().state,
+            ProcessState::Detecting
+        );
+
+        store.configure(Vec::new(), 8181, 1234, false);
+        assert!(store.row(RuntimeKind::Ollama).is_none());
+        assert!(store.row(RuntimeKind::Proxy).is_some());
     }
 }

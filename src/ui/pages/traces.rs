@@ -213,11 +213,13 @@ impl Render for TracesPage {
                             uniform_list(
                                 "traces-rows",
                                 count,
-                                cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
-                                    range
-                                        .map(|index| this.row(&list_rows[index], cx))
-                                        .collect::<Vec<_>>()
-                                }),
+                                cx.processor(
+                                    move |this, range: std::ops::Range<usize>, _window, cx| {
+                                        range
+                                            .map(|index| this.row(&list_rows[index], cx))
+                                            .collect::<Vec<_>>()
+                                    },
+                                ),
                             )
                             .h_full(),
                         ),

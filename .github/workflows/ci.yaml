@@ -20,7 +20,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             pkg-config \
+            protobuf-compiler \
             libxkbcommon-dev \
+            libxkbcommon-x11-dev \
             libwayland-dev \
             libx11-xcb-dev \
             libxcb1-dev \
@@ -60,8 +62,9 @@ jobs:
       # The hook config is the review contract; a broken one is a broken repo.
       - name: Validate lefthook configuration
         run: |
-          curl -fsSL https://github.com/evilmartians/lefthook/releases/latest/download/lefthook_Linux_x86_64.gz \
-            | gzip -d > lefthook
+          url=$(curl -fsSL https://api.github.com/repos/evilmartians/lefthook/releases/latest \
+            | jq -r '.assets[] | select(.name | endswith("Linux_x86_64.gz")) | .browser_download_url')
+          curl -fsSL "$url" | gzip -d > lefthook
           chmod +x lefthook
           ./lefthook validate
 

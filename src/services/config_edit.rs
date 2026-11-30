@@ -9,7 +9,7 @@ use std::path::Path;
 use yaml_edit::{Document, Mapping};
 
 use crate::domain::config::{CacheTtl, CachingMode};
-use crate::services::config::ConfigError;
+use crate::services::config::{ConfigError, write_atomic};
 
 pub fn apply<F>(path: &Path, edit: F) -> Result<(), ConfigError>
 where
@@ -36,33 +36,6 @@ where
 
     edit(&root);
     write_atomic(path, &document.to_string())
-}
-
-/// A half-written config is worse than a failed save: the CLI reads this file on
-/// startup, and a truncated one makes every provider look unconfigured.
-fn write_atomic(path: &Path, contents: &str) -> Result<(), ConfigError> {
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    std::fs::create_dir_all(parent).map_err(|error| ConfigError::Io {
-        path: path.to_path_buf(),
-        message: error.to_string(),
-    })?;
-
-    let temporary = path.with_extension("yaml.tmp");
-    std::fs::write(&temporary, contents).map_err(|error| ConfigError::Io {
-        path: temporary.clone(),
-        message: error.to_string(),
-    })?;
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o600));
-    }
-
-    std::fs::rename(&temporary, path).map_err(|error| ConfigError::Io {
-        path: path.to_path_buf(),
-        message: error.to_string(),
-    })
 }
 
 /// A newly created mapping must be filled *before* it is attached: attaching an

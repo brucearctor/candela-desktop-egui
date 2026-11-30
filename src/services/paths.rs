@@ -204,14 +204,31 @@ impl Paths {
             return Ok(paths);
         }
 
-        Ok(vec![
+        let mut extras = vec![
             home.join("google-cloud-sdk").join("bin"),
             PathBuf::from("/usr/local/google-cloud-sdk/bin"),
             PathBuf::from("/opt/homebrew/bin"),
             PathBuf::from("/usr/local/bin"),
+            PathBuf::from("/home/linuxbrew/.linuxbrew/bin"),
+            PathBuf::from("/home/linuxbrew/bin"),
             PathBuf::from("/opt/homebrew/share/google-cloud-sdk/bin"),
             home.join(".local").join("bin"),
-        ])
+        ];
+
+        // `mise exec go@latest` sets GOBIN to the Go install's own bin, so a
+        // `go install` done through mise lands under the mise data directory
+        // instead of `~/go/bin`. Each Go version has its own bin.
+        extras.extend(mise_go_bins(&home));
+
+        // `go install` without GOBIN writes here, which is how a contributor
+        // build of the CLI reaches the app.
+        extras.push(home.join("go").join("bin"));
+
+        // A tool installed through mise's Go backend is reachable through its
+        // shim, even when the app was launched without mise activated.
+        extras.push(home.join(".local").join("share").join("mise").join("shims"));
+
+        Ok(extras)
     }
 
     /// The process environment with the trusted tool directories prepended to
@@ -258,6 +275,24 @@ impl Paths {
 
         Ok(env)
     }
+}
+
+/// The `bin` directory of every Go toolchain mise has installed.
+///
+/// `mise exec go@latest` points GOBIN at the active toolchain, so the binary
+/// `go install` produces belongs to that version, not to `$HOME/go/bin`.
+fn mise_go_bins(home: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(home.join(".local/share/mise/installs/go")) else {
+        return Vec::new();
+    };
+
+    let mut bins: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path().join("bin"))
+        .filter(|bin| bin.is_dir())
+        .collect();
+    bins.sort();
+    bins
 }
 
 pub fn join(base: &Path, child: &str) -> PathBuf {
@@ -445,5 +480,28 @@ mod tests {
         assert_eq!(extras[0], Path::new("/home/dev/google-cloud-sdk/bin"));
         assert_eq!(extras[1], Path::new("/usr/local/google-cloud-sdk/bin"));
         assert!(extras.contains(&PathBuf::from("/opt/homebrew/bin")));
+        assert!(extras.contains(&PathBuf::from("/home/linuxbrew/.linuxbrew/bin")));
+        assert!(extras.contains(&PathBuf::from("/home/dev/go/bin")));
+        assert!(extras.contains(&PathBuf::from("/home/dev/.local/share/mise/shims")));
+    }
+
+    #[test]
+    fn a_go_toolchain_installed_by_mise_is_on_the_search_list() {
+        let home = std::env::temp_dir()
+            .join("candela-paths-tests")
+            .join(format!("mise-go-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let bin = home.join(".local/share/mise/installs/go/1.27.4/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+
+        let p = Paths::new(
+            [("HOME".to_owned(), home.display().to_string())],
+            Platform::Linux,
+        );
+        let extras = p.extra_cli_paths().unwrap();
+        assert!(
+            extras.contains(&bin),
+            "a candela installed by mise Go must be found: {extras:?}"
+        );
     }
 }

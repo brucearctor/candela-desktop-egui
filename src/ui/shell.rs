@@ -168,9 +168,11 @@ impl Shell {
     /// that lives in the window dies with it.
     pub fn process_store(store: &Entity<DashboardStore>, cx: &mut App) -> Entity<ProcessStore> {
         let config = store.read(cx).config().config.clone();
+        let config_path = store.read(cx).config().path.clone();
         let providers: Vec<String> = config.providers.iter().map(|p| p.name.clone()).collect();
         let mut processes = ProcessStore::new(providers, config.port, config.lm_studio_port);
         processes.set_auto_start_proxy(config.auto_start_proxy);
+        processes.set_config_path(config_path);
         cx.new(|_| processes)
     }
 
@@ -220,8 +222,10 @@ impl Shell {
             cx.new(|cx| models::ModelsPage::new(models_store, models_dashboard, window, cx));
 
         let settings_store = store.clone();
-        let settings_page =
-            cx.new(|cx| settings::SettingsPage::new(settings_store, updates, window, cx));
+        let settings_processes = processes.clone();
+        let settings_page = cx.new(|cx| {
+            settings::SettingsPage::new(settings_store, settings_processes, updates, window, cx)
+        });
 
         let diagnostics_page = cx.new(diagnostics::DiagnosticsPage::new);
 
@@ -276,9 +280,11 @@ impl Shell {
         self.store.update(cx, |store, cx| store.reload_config(cx));
 
         let config = self.store.read(cx).config().config.clone();
+        let config_path = self.store.read(cx).config().path.clone();
         let providers: Vec<String> = config.providers.iter().map(|p| p.name.clone()).collect();
         let mut processes = ProcessStore::new(providers, config.port, config.lm_studio_port);
         processes.set_auto_start_proxy(config.auto_start_proxy);
+        processes.set_config_path(config_path);
         let processes = cx.new(|_| processes);
         processes.update(cx, |store, cx| {
             store.detect(cx);

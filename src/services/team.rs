@@ -655,8 +655,7 @@ mod tests {
 
     #[test]
     fn a_budget_and_its_grants_map_to_domain_values() {
-        let allowance = allowance_from(&response(Some(context())))
-            .expect("budget context present");
+        let allowance = allowance_from(&response(Some(context()))).expect("budget context present");
 
         let budget = allowance.budget.unwrap();
         assert_eq!(budget.limit_usd, 20.0);
@@ -677,10 +676,7 @@ mod tests {
 
     #[test]
     fn a_missing_context_means_no_budget_not_zero_budget() {
-        assert_eq!(
-            allowance_from(&response(None)),
-            None
-        );
+        assert_eq!(allowance_from(&response(None)), None);
     }
 
     #[test]
@@ -688,8 +684,7 @@ mod tests {
         let mut context = context();
         context.budget = MessageField::none();
 
-        let allowance =
-            allowance_from(&response(Some(context))).unwrap();
+        let allowance = allowance_from(&response(Some(context))).unwrap();
         assert!(allowance.budget.is_none());
         assert_eq!(allowance.grants.len(), 1);
         assert_eq!(

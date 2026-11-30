@@ -341,10 +341,11 @@ fn budget_detail(data: &TelemetrySnapshot, cx: &App) -> AnyElement {
         })
         .when(!grants.is_empty(), |this| {
             this.child(
-                v_flex()
-                    .w_full()
-                    .gap_2()
-                    .children(grants.iter().map(|grant| widgets::grant_row(grant, now, cx))),
+                v_flex().w_full().gap_2().children(
+                    grants
+                        .iter()
+                        .map(|grant| widgets::grant_row(grant, now, cx)),
+                ),
             )
         })
         .into_any_element()

@@ -5,6 +5,7 @@
 
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 
@@ -68,7 +69,15 @@ impl std::fmt::Display for SpawnError {
 }
 
 pub fn which(binary: &str, paths: &Paths) -> Option<std::path::PathBuf> {
-    let mut dirs: Vec<std::path::PathBuf> = std::env::var_os("PATH")
+    // `paths` first: a test (or an embedding caller) supplies its own
+    // environment, and reading the process environment behind its back would
+    // make the lookup untestable and the two views disagree.
+    let search_path = paths
+        .env_var("PATH")
+        .map(str::to_owned)
+        .or_else(|| std::env::var("PATH").ok());
+
+    let mut dirs: Vec<std::path::PathBuf> = search_path
         .map(|value| std::env::split_paths(&value).collect())
         .unwrap_or_default();
     dirs.extend(paths.extra_cli_paths().unwrap_or_default());
@@ -90,7 +99,16 @@ pub fn is_installed(kind: RuntimeKind, paths: &Paths) -> bool {
 
 /// Spawns a runtime detached enough that closing the app does not kill it: the
 /// proxy is meant to outlive the window.
-pub fn spawn(kind: RuntimeKind, port: u16, paths: &Paths) -> Result<Spawned, SpawnError> {
+///
+/// `config_path` is passed to the proxy as `CANDELA_CONFIG`, so pointing the app
+/// at a file in another directory also points the process it starts at that
+/// file. The other runtimes ignore it.
+pub fn spawn(
+    kind: RuntimeKind,
+    port: u16,
+    paths: &Paths,
+    config_path: Option<&Path>,
+) -> Result<Spawned, SpawnError> {
     let Some(binary) = kind.binary() else {
         return Err(SpawnError::NotStartable);
     };
@@ -103,6 +121,12 @@ pub fn spawn(kind: RuntimeKind, port: u16, paths: &Paths) -> Result<Spawned, Spa
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+
+    if kind == RuntimeKind::Proxy
+        && let Some(path) = config_path.filter(|path| !path.as_os_str().is_empty())
+    {
+        command.env("CANDELA_CONFIG", path);
+    }
 
     // Without this Ollama listens on loopback only, and a client on another
     // interface cannot reach it.
@@ -217,7 +241,7 @@ mod tests {
 
     #[test]
     fn a_gui_only_runtime_refuses_to_spawn() {
-        let error = expect_error(spawn(RuntimeKind::LmStudio, 1234, &paths()));
+        let error = expect_error(spawn(RuntimeKind::LmStudio, 1234, &paths(), None));
         assert_eq!(error, SpawnError::NotStartable);
         assert!(error.to_string().contains("own app"), "{error}");
     }
@@ -227,7 +251,7 @@ mod tests {
         // vllm is not installed in this environment; if it ever is, the test
         // asserts the other branch instead of failing.
         if which("vllm", &paths()).is_none() {
-            let error = expect_error(spawn(RuntimeKind::Vllm, 8000, &paths()));
+            let error = expect_error(spawn(RuntimeKind::Vllm, 8000, &paths(), None));
             assert_eq!(error, SpawnError::NotFound("vllm".to_owned()));
         }
     }

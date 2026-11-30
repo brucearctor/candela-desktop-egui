@@ -488,3 +488,34 @@ a scroll frame reuses the computed rows instead of copying the span page. Measur
 in the debug build with a synthetic wheel: 60 ticks cost 1.89 s of CPU, about 31 ms
 per frame, against a full 200-row rebuild of 130–240 ms. A release build is the
 number that matters for users; the debug figure is the before/after comparison.
+
+## D30 — One selected service config, one install path, and a raw editor
+
+The app and the CLI it starts must read the same file. A path chosen in Settings
+is stored in `desktop.json` in the app's config directory, never inside
+`config.yaml`: that file belongs to the CLI, and the desktop must not add keys the
+CLI rejects.
+The resolution order is `--config`, `$CANDELA_CONFIG`, the saved choice, then the
+platform default, and Diagnostics shows which one is in effect. The active path
+is also passed to a proxy this app spawns as `CANDELA_CONFIG`, so a run started
+from the UI cannot silently fall back to the default file.
+
+The path can be typed or chosen with the dialog the session already ships (Zenity
+or KDialog on Linux, `osascript` on macOS). GPUI has no file dialog, and pulling
+a portal or GTK client into a tray app that deliberately avoids GTK is more
+stack than one field is worth; when no chooser exists, the path field still
+covers "any directory" with `~` expansion.
+
+Installing the CLI happens from the same section. Homebrew is first because that
+is the channel the project documents. Next is mise installing the GitHub release,
+which works without a Go toolchain on `PATH` and without an activated shell. A
+system Go is the last fallback. `go install` is not the mise path because
+candela's `go.mod` carries `exclude` directives, which Go rejects for module
+installs. The runner is injected, so the tests assert the real argument lists
+against a fake `brew`, `mise`, or `go` rather than requiring one on the test
+machine.
+
+The raw YAML box saves by calling the same `parse_str` the app uses on load, then
+writes atomically with `0o600`. A draft that does not parse is rejected and the
+existing file is left untouched. The editor is not overwritten while it has
+unsaved text; a structured toggle says so instead of discarding the draft.
