@@ -90,7 +90,7 @@ fn the_usage_tab_computes_per_model_stats_from_spans(cx: &mut TestAppContext) {
     let (page, cx) = boot(cx);
     cx.update(|_, cx| page.update(cx, |page, cx| page.set_tab(ModelsTab::Usage, cx)));
 
-    let rows = cx.update(|_, cx| page.read(cx).usage_rows(cx));
+    let rows = cx.update(|_, cx| page.update(cx, |page, cx| page.usage_rows(cx)));
     assert_eq!(rows.len(), 2);
     // Most expensive first.
     assert_eq!(rows[0].model, "claude-opus-4");

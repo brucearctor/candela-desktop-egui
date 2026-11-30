@@ -8,7 +8,6 @@ use gpui_kit::base::input::{InputEvent, InputState};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
-use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -18,6 +17,7 @@ use crate::domain::format;
 use crate::domain::traces::{self, Filter, SortColumn};
 use crate::domain::usage::SpanRecord;
 use crate::ui::store::DashboardStore;
+use crate::ui::virtual_rows::RowsList;
 use crate::ui::widgets;
 use crate::ui::widgets::span_detail::{latency_color, span_detail, status_badge, status_label};
 
@@ -39,6 +39,10 @@ pub struct TracesPage {
     /// Filtering and sorting for one snapshot and one filter, reused across
     /// frames. Recomputing them per scroll frame copies the whole span page.
     rows_cache: Option<RowsCache>,
+    /// The table's scroll state. Rows keep a fixed height while collapsed and
+    /// grow while expanded, so the list is told which row changed instead of
+    /// falling back to a container that repaints the whole page.
+    rows_list: RowsList,
     focus: FocusHandle,
 }
 
@@ -68,6 +72,7 @@ impl TracesPage {
             descending: true,
             expanded: None,
             rows_cache: None,
+            rows_list: RowsList::new(px(36.)),
             focus: cx.focus_handle(),
         }
     }
@@ -197,12 +202,16 @@ impl Render for TracesPage {
                     "Traces appear once LLM calls flow through the proxy.",
                     cx,
                 )
-            } else if self.expanded.is_none() {
-                // Collapsed rows have a fixed height, so only the visible slice
-                // is built and painted. The inline detail makes a row taller, so
-                // that state keeps the plain scroll container.
+            } else {
+                // Every row goes through `list`, expanded or not: a taller row is
+                // re-measured instead of dropping the table back to a container
+                // that lays out all 200 rows on every scroll frame.
+                self.rows_list
+                    .sync(rows.len(), self.expanded.as_deref(), |id| {
+                        rows.iter().position(|span| span.span_id == id)
+                    });
                 let list_rows = rows.clone();
-                let count = list_rows.len();
+                let entity = cx.entity();
                 v_flex()
                     .flex_1()
                     .w_full()
@@ -210,34 +219,11 @@ impl Render for TracesPage {
                     .child(self.header_row(cx))
                     .child(
                         div().flex_1().min_h_0().child(
-                            uniform_list(
-                                "traces-rows",
-                                count,
-                                cx.processor(
-                                    move |this, range: std::ops::Range<usize>, _window, cx| {
-                                        range
-                                            .map(|index| this.row(&list_rows[index], cx))
-                                            .collect::<Vec<_>>()
-                                    },
-                                ),
-                            )
+                            list(self.rows_list.state(), move |index, _window, cx| {
+                                entity.update(cx, |this, cx| this.row(&list_rows[index], cx))
+                            })
                             .h_full(),
                         ),
-                    )
-                    .into_any_element()
-            } else {
-                v_flex()
-                    .flex_1()
-                    .w_full()
-                    .min_h_0()
-                    .child(self.header_row(cx))
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .w_full()
-                            .min_h_0()
-                            .overflow_y_scrollbar()
-                            .children(rows.iter().map(|span| self.row(span, cx))),
                     )
                     .into_any_element()
             })
@@ -430,7 +416,6 @@ impl TracesPage {
     }
 
     fn row(&self, span: &SpanRecord, cx: &mut Context<Self>) -> AnyElement {
-        let span = span.clone();
         let expanded = self.expanded.as_deref() == Some(span.span_id.as_str());
         let id = span.span_id.clone();
         let row_cx = cx.entity();
@@ -526,7 +511,7 @@ impl TracesPage {
         v_flex()
             .w_full()
             .child(summary_row)
-            .child(span_detail(&span, cx))
+            .child(span_detail(span, cx))
             .into_any_element()
     }
 }

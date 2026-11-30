@@ -489,6 +489,20 @@ in the debug build with a synthetic wheel: 60 ticks cost 1.89 s of CPU, about 31
 per frame, against a full 200-row rebuild of 130–240 ms. A release build is the
 number that matters for users; the debug figure is the before/after comparison.
 
+The collapsed/expanded split turned out to be the wrong shape. Opening a row to
+read a span is the common case, and it put the table straight back on the
+container that lays out every row per frame. Both tables now go through `list`,
+which measures row heights and re-measures only the row that expanded: the inline
+detail stays, and the frame cost stays bounded in both states. Catalog, Models ›
+Catalog and Models › Usage had the same unbounded container and are virtualized
+the same way; per-model usage is cached per snapshot instead of re-aggregating a
+copy of the span page on every render.
+
+The dev profile also compiles dependencies at `opt-level = 2`, the app crate at 1.
+Unoptimised GPUI lays out and shapes text for every visible row, and a debug build
+scrolled at about a third of the release rate — which reads as a janky app, not a
+slow build.
+
 ## D30 — One selected service config, one install path, and a raw editor
 
 The app and the CLI it starts must read the same file. A path chosen in Settings

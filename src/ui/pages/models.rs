@@ -7,7 +7,6 @@
 use gpui_kit::base::input::{InputEvent, InputState};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
-use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -18,6 +17,7 @@ use crate::domain::format;
 use crate::domain::model_usage::{CacheTier, ModelUsage, from_spans};
 use crate::ui::catalog_store::{CatalogPhase, CatalogStore};
 use crate::ui::store::DashboardStore;
+use crate::ui::virtual_rows::RowsList;
 use crate::ui::widgets;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +35,11 @@ pub enum CatalogSort {
     Category,
 }
 
+struct UsageCache {
+    snapshot: usize,
+    rows: std::sync::Arc<Vec<ModelUsage>>,
+}
+
 pub struct ModelsPage {
     catalog: Entity<CatalogStore>,
     dashboard: Entity<DashboardStore>,
@@ -44,6 +49,11 @@ pub struct ModelsPage {
     sort: CatalogSort,
     ascending: bool,
     selected: Option<String>,
+    /// Per-model totals for one snapshot. Recomputing them per render cloned the
+    /// whole span page and re-aggregated it on every frame.
+    usage_cache: Option<UsageCache>,
+    catalog_list: RowsList,
+    usage_list: RowsList,
     focus: FocusHandle,
 }
 
@@ -77,6 +87,9 @@ impl ModelsPage {
             sort: CatalogSort::Name,
             ascending: true,
             selected: None,
+            usage_cache: None,
+            catalog_list: RowsList::new(px(72.)),
+            usage_list: RowsList::new(px(56.)),
             focus: cx.focus_handle(),
         }
     }
@@ -145,15 +158,24 @@ impl ModelsPage {
         rows
     }
 
-    pub fn usage_rows(&self, cx: &App) -> Vec<ModelUsage> {
-        let spans = self
-            .dashboard
-            .read(cx)
-            .dashboard()
-            .snapshot()
-            .map(|snapshot| snapshot.data.spans.clone())
-            .unwrap_or_default();
-        from_spans(&spans)
+    pub fn usage_rows(&mut self, cx: &App) -> std::sync::Arc<Vec<ModelUsage>> {
+        let Some(snapshot) = self.dashboard.read(cx).dashboard().snapshot() else {
+            return std::sync::Arc::new(Vec::new());
+        };
+        let key = std::sync::Arc::as_ptr(&snapshot.data) as usize;
+
+        if let Some(cache) = &self.usage_cache
+            && cache.snapshot == key
+        {
+            return cache.rows.clone();
+        }
+
+        let rows = std::sync::Arc::new(from_spans(&snapshot.data.spans));
+        self.usage_cache = Some(UsageCache {
+            snapshot: key,
+            rows: rows.clone(),
+        });
+        rows
     }
 }
 
@@ -179,18 +201,10 @@ impl Render for ModelsPage {
                 self.tabs(cx),
                 cx,
             ))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .w_full()
-                    .min_h_0()
-                    .when(self.tab == ModelsTab::Catalog, |this| {
-                        this.child(self.catalog_tab(&phase, cx))
-                    })
-                    .when(self.tab == ModelsTab::Usage, |this| {
-                        this.child(self.usage_tab(cx))
-                    }),
-            )
+            .child(v_flex().flex_1().w_full().min_h_0().child(match self.tab {
+                ModelsTab::Catalog => self.catalog_tab(&phase, cx),
+                ModelsTab::Usage => self.usage_tab(cx),
+            }))
     }
 }
 
@@ -218,7 +232,7 @@ impl ModelsPage {
             .into_any_element()
     }
 
-    fn catalog_tab(&self, phase: &CatalogPhase, cx: &mut Context<Self>) -> AnyElement {
+    fn catalog_tab(&mut self, phase: &CatalogPhase, cx: &mut Context<Self>) -> AnyElement {
         let rows = self.catalog_rows(cx);
 
         if matches!(phase, CatalogPhase::Unavailable) {
@@ -262,14 +276,19 @@ impl ModelsPage {
                     ),
             )
             .child(self.catalog_header(cx))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .w_full()
-                    .min_h_0()
-                    .overflow_y_scrollbar()
-                    .children(rows.iter().map(|entry| self.catalog_row(entry, cx))),
-            )
+            .child({
+                // The catalog can hold hundreds of entries; build only the slice
+                // on screen instead of every row on every scroll frame.
+                self.catalog_list.sync(rows.len(), None, |_| None);
+                let list_rows = rows;
+                let entity = cx.entity();
+                div().flex_1().min_h_0().child(
+                    list(self.catalog_list.state(), move |index, _window, cx| {
+                        entity.update(cx, |this, cx| this.catalog_row(&list_rows[index], cx))
+                    })
+                    .h_full(),
+                )
+            })
             .when_some(selected, |this, entry| this.child(self.detail(&entry, cx)))
             .into_any_element()
     }
@@ -420,11 +439,9 @@ impl ModelsPage {
             .into_any_element()
     }
 
-    fn detail(&self, entry: &CatalogEntry, cx: &mut Context<Self>) -> AnyElement {
-        let usage = self
-            .usage_rows(cx)
-            .into_iter()
-            .find(|row| row.model == entry.model_id);
+    fn detail(&mut self, entry: &CatalogEntry, cx: &mut Context<Self>) -> AnyElement {
+        let rows = self.usage_rows(cx);
+        let usage = rows.iter().find(|row| row.model == entry.model_id).cloned();
 
         let mut facts: Vec<(&'static str, String)> = vec![
             ("Model", entry.model_id.clone()),
@@ -504,7 +521,7 @@ impl ModelsPage {
             .into_any_element()
     }
 
-    fn usage_tab(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn usage_tab(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let rows = self.usage_rows(cx);
 
         if rows.is_empty() {
@@ -520,14 +537,18 @@ impl ModelsPage {
             .w_full()
             .min_h_0()
             .child(self.usage_header(cx))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .w_full()
-                    .min_h_0()
-                    .overflow_y_scrollbar()
-                    .children(rows.iter().map(|row| usage_row(row, cx))),
-            )
+            .child({
+                self.usage_list.sync(rows.len(), None, |_| None);
+                let list_rows = rows;
+                let entity = cx.entity();
+                div().flex_1().min_h_0().child(
+                    list(self.usage_list.state(), move |index, _window, cx| {
+                        let row = &list_rows[index];
+                        entity.update(cx, |_, cx| usage_row(row, cx))
+                    })
+                    .h_full(),
+                )
+            })
             .into_any_element()
     }
 

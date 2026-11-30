@@ -8,7 +8,6 @@ use gpui_kit::base::input::{InputEvent, InputState};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
-use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
@@ -18,6 +17,7 @@ use gpui_kit::*;
 use crate::domain::catalog::CatalogEntry;
 use crate::domain::format;
 use crate::ui::catalog_store::{CatalogPhase, CatalogStore};
+use crate::ui::virtual_rows::RowsList;
 use crate::ui::widgets;
 
 pub struct CatalogPage {
@@ -25,6 +25,7 @@ pub struct CatalogPage {
     search: Entity<InputState>,
     query: String,
     provider: Option<String>,
+    rows_list: RowsList,
     focus: FocusHandle,
 }
 
@@ -49,6 +50,7 @@ impl CatalogPage {
             search,
             query: String::new(),
             provider: None,
+            rows_list: RowsList::new(px(60.)),
             focus: cx.focus_handle(),
         }
     }
@@ -132,20 +134,29 @@ impl Render for CatalogPage {
                     "Clear the search or pick another provider.",
                     cx,
                 ),
-                CatalogPhase::Ready(_) => v_flex()
-                    .flex_1()
-                    .w_full()
-                    .min_h_0()
-                    .child(self.header_row(cx))
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .w_full()
-                            .min_h_0()
-                            .overflow_y_scrollbar()
-                            .children(rows.iter().map(|entry| self.row(entry, admin, cx))),
-                    )
-                    .into_any_element(),
+                CatalogPhase::Ready(_) => {
+                    // Only the visible slice is built and painted; GPUI does not
+                    // cull children a clipped scroll container holds.
+                    self.rows_list.sync(rows.len(), None, |_| None);
+                    let list_rows = rows.clone();
+                    let entity = cx.entity();
+                    v_flex()
+                        .flex_1()
+                        .w_full()
+                        .min_h_0()
+                        .child(self.header_row(cx))
+                        .child(
+                            div().flex_1().min_h_0().child(
+                                list(self.rows_list.state(), move |index, _window, cx| {
+                                    entity.update(cx, |this, cx| {
+                                        this.row(&list_rows[index], admin, cx)
+                                    })
+                                })
+                                .h_full(),
+                            ),
+                        )
+                        .into_any_element()
+                }
             })
     }
 }

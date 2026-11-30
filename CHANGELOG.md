@@ -20,6 +20,15 @@ All notable changes to Candela Desktop are documented here.
   came from (`--config`, `$CANDELA_CONFIG`, Settings, or the platform default),
   and validates that same file.
 
+### Fixed
+
+- Scrolling a long table no longer slows down when a row is expanded: Traces and
+  Search keep virtualizing while the detail is inline, and Catalog, Models ›
+  Catalog and Models › Usage virtualize too. GPUI lays out every child of a
+  clipped scroll container, so only the rows on screen are built.
+- Debug builds no longer scroll at a third of the release rate: dependencies are
+  compiled with optimisations in the `dev` profile.
+
 ## v0.9.0 — 2026-11-25
 
 ### Rewrite

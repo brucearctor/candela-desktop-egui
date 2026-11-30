@@ -6,7 +6,6 @@
 use gpui_kit::base::input::{InputEvent, InputState};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
-use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -15,6 +14,7 @@ use crate::domain::format;
 use crate::domain::search::{SearchQuery, search};
 use crate::domain::usage::SpanStatus;
 use crate::ui::store::DashboardStore;
+use crate::ui::virtual_rows::RowsList;
 use crate::ui::widgets;
 use crate::ui::widgets::span_detail::{span_detail, status_badge};
 
@@ -31,6 +31,9 @@ pub struct SearchPage {
     expanded: Option<String>,
     /// One search per snapshot and query, reused across scroll frames.
     results_cache: Option<ResultsCache>,
+    /// The results list's scroll state. A hit that expands grows taller, so the
+    /// list re-measures that row instead of repainting every hit per frame.
+    rows_list: RowsList,
     focus: FocusHandle,
 }
 
@@ -59,6 +62,7 @@ impl SearchPage {
             query: SearchQuery::default(),
             expanded: None,
             results_cache: None,
+            rows_list: RowsList::new(px(52.)),
             focus: cx.focus_handle(),
         }
     }
@@ -172,47 +176,39 @@ impl Render for SearchPage {
                             "Search covers the spans in the current time window. Widen it on Today or Dashboard.",
                             cx,
                         )
-                    } else if expanded.is_none() {
+                    } else {
+                        // One path for both states: a hit that expands is a taller
+                        // row the list re-measures, not a reason to lay out every
+                        // hit on every scroll frame.
+                        self.rows_list.sync(results.hits.len(), expanded.as_deref(), |id| {
+                            results
+                                .hits
+                                .iter()
+                                .position(|hit| hit.span.span_id == id)
+                        });
                         let hits = results.clone();
-                        let count = hits.hits.len();
+                        let expanded_id = expanded.clone();
                         // A match label only means something when there was a
                         // query to match.
                         let show_match = !self.query.text.trim().is_empty();
+                        let entity = cx.entity();
                         v_flex()
                             .flex_1()
                             .w_full()
                             .min_h_0()
                             .child(
                                 div().flex_1().min_h_0().child(
-                                    uniform_list(
-                                        "search-rows",
-                                        count,
-                                        cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
-                                            range
-                                                .map(|index| {
-                                                    this.row(&hits.hits[index], false, show_match, cx)
-                                                })
-                                                .collect::<Vec<_>>()
-                                        }),
-                                    )
+                                    list(self.rows_list.state(), move |index, _window, cx| {
+                                        let hit = &hits.hits[index];
+                                        let is_expanded = expanded_id.as_deref()
+                                            == Some(hit.span.span_id.as_str());
+                                        entity.update(cx, |this, cx| {
+                                            this.row(hit, is_expanded, show_match, cx)
+                                        })
+                                    })
                                     .h_full(),
                                 ),
                             )
-                            .into_any_element()
-                    } else {
-                        v_flex()
-                            .flex_1()
-                            .w_full()
-                            .min_h_0()
-                            .overflow_y_scrollbar()
-                            .children(results.hits.iter().map(|hit| {
-                                self.row(
-                                    hit,
-                                    expanded.as_deref() == Some(hit.span.span_id.as_str()),
-                                    !self.query.text.trim().is_empty(),
-                                    cx,
-                                )
-                            }))
                             .into_any_element()
                     }),
             )

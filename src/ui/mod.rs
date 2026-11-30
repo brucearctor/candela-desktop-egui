@@ -7,4 +7,5 @@ pub mod shell;
 pub mod store;
 pub mod theme;
 pub mod update_store;
+pub mod virtual_rows;
 pub mod widgets;
