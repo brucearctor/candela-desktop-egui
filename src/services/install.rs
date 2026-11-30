@@ -1,12 +1,13 @@
 //! Installing the `candela` CLI when this machine has none.
 //!
 //! Homebrew is the supported channel in the project's own README, so it is
-//! tried first. A mise-managed Go is next, because a GUI launch rarely has `go`
-//! on `PATH` even when mise has it installed. A system Go is the last fallback,
-//! and the error names the command to run by hand when none exists.
+//! tried first. Mise is next, installing the release binary from GitHub, which
+//! works without an activated shell and without a Go toolchain. A system Go is
+//! the last fallback, and the error names the command to run by hand when none
+//! exists.
 //!
 //! The command runner is injected so the tests exercise the real argument
-//! lists without touching a developer's Homebrew.
+//! lists without touching a developer's Homebrew or mise config.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -29,7 +30,7 @@ impl Method {
     pub fn label(self) -> &'static str {
         match self {
             Self::Homebrew => "Homebrew",
-            Self::Mise => "mise (Go)",
+            Self::Mise => "mise",
             Self::Go => "go install",
         }
     }
@@ -119,13 +120,12 @@ fn install_with(
     }
 
     if let Some(mise_binary) = mise_binary {
-        // Naming `go@latest` limits mise to that tool, so an unrelated broken
-        // global tool cannot fail the install, and it works when Go is installed
-        // but has no default version set. The Go that mise manages reaches the
-        // child even when the app was launched without an activated shell.
+        // The GitHub backend installs the official release binary and a shim in
+        // the mise data directory. That path is searched already, so the app
+        // finds the CLI without an activated shell or a Go toolchain.
         let mise_outcome = run(
             &mise_binary,
-            &["exec", "go@latest", "--", "go", "install", GO_PACKAGE],
+            &["use", "--global", "github:candelahq/candela@latest"],
             "mise",
             paths,
         );
@@ -283,14 +283,14 @@ mod tests {
     }
 
     #[test]
-    fn mise_runs_go_and_is_preferred_over_a_system_go() {
+    fn mise_installs_the_release_and_is_preferred_over_a_system_go() {
         let (dir, paths) = sandbox("mise");
         let log = dir.join("mise.log");
         let mise_binary = script(
             &dir,
             "mise",
             &format!(
-                "echo \"$@\" > {}\nmkdir -p \"$HOME/go/bin\"\nprintf '#!/bin/sh\\nexit 0\\n' > \"$HOME/go/bin/candela\"\nchmod +x \"$HOME/go/bin/candela\"\nexit 0",
+                "echo \"$@\" > {}\nmkdir -p \"$HOME/.local/share/mise/shims\"\nprintf '#!/bin/sh\\nexit 0\\n' > \"$HOME/.local/share/mise/shims/candela\"\nchmod +x \"$HOME/.local/share/mise/shims/candela\"\nexit 0",
                 log.display()
             ),
         );
@@ -301,13 +301,15 @@ mod tests {
             Outcome::Installed {
                 method: Method::Mise,
                 path: Some(path),
-            } => assert!(path.ends_with("go/bin/candela")),
+            } => assert!(path.ends_with("mise/shims/candela")),
             other => panic!("expected a mise install, got {other:?}"),
         }
 
         let args = std::fs::read_to_string(log).unwrap();
-        assert!(args.contains("exec go@latest -- go install"), "{args}");
-        assert!(args.contains(GO_PACKAGE), "{args}");
+        assert!(
+            args.contains("use --global github:candelahq/candela@latest"),
+            "{args}"
+        );
     }
 
     #[test]

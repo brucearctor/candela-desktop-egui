@@ -10,7 +10,7 @@ All notable changes to Candela Desktop are documented here.
   disk. The choice is remembered in `desktop.json`, and both the app and the
   child process receive the same path (`CANDELA_CONFIG`).
 - Install the `candela` CLI from Settings when it is missing, through the
-  project's Homebrew tap, a mise-managed Go, or `go install`.
+  project's Homebrew tap, mise, or `go install`.
 - A raw YAML editor for the service configuration. Saving validates the file
   with the app's own parser and writes it atomically; invalid drafts are refused.
 

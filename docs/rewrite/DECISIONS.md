@@ -507,9 +507,11 @@ stack than one field is worth; when no chooser exists, the path field still
 covers "any directory" with `~` expansion.
 
 Installing the CLI happens from the same section. Homebrew is first because that
-is the channel the project documents. Next is mise running `go install`, which
-covers a GUI launch where `go` exists only inside mise. A system Go is the last
-fallback. The runner is injected, so the tests assert the real argument lists
+is the channel the project documents. Next is mise installing the GitHub release,
+which works without a Go toolchain on `PATH` and without an activated shell. A
+system Go is the last fallback. `go install` is not the mise path because
+candela's `go.mod` carries `exclude` directives, which Go rejects for module
+installs. The runner is injected, so the tests assert the real argument lists
 against a fake `brew`, `mise`, or `go` rather than requiring one on the test
 machine.
 
