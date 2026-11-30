@@ -209,8 +209,16 @@ impl Paths {
             PathBuf::from("/usr/local/google-cloud-sdk/bin"),
             PathBuf::from("/opt/homebrew/bin"),
             PathBuf::from("/usr/local/bin"),
+            PathBuf::from("/home/linuxbrew/.linuxbrew/bin"),
+            PathBuf::from("/home/linuxbrew/bin"),
             PathBuf::from("/opt/homebrew/share/google-cloud-sdk/bin"),
             home.join(".local").join("bin"),
+            // `go install` without GOBIN writes here, which is how a contributor
+            // build of the CLI reaches the app.
+            home.join("go").join("bin"),
+            // A tool installed through mise's Go backend is reachable through
+            // its shim, even when the app was launched without mise activated.
+            home.join(".local").join("share").join("mise").join("shims"),
         ])
     }
 
@@ -445,5 +453,8 @@ mod tests {
         assert_eq!(extras[0], Path::new("/home/dev/google-cloud-sdk/bin"));
         assert_eq!(extras[1], Path::new("/usr/local/google-cloud-sdk/bin"));
         assert!(extras.contains(&PathBuf::from("/opt/homebrew/bin")));
+        assert!(extras.contains(&PathBuf::from("/home/linuxbrew/.linuxbrew/bin")));
+        assert!(extras.contains(&PathBuf::from("/home/dev/go/bin")));
+        assert!(extras.contains(&PathBuf::from("/home/dev/.local/share/mise/shims")));
     }
 }

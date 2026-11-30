@@ -6,7 +6,7 @@ use candela_desktop::services::config::ConfigStore;
 use candela_desktop::services::paths::Paths;
 
 fn main() {
-    let mut store = ConfigStore::new(Paths::from_env());
+    let mut store = ConfigStore::from_env();
     if let Some(path) = std::env::args().nth(1) {
         store = ConfigStore::with_explicit_path(Paths::from_env(), path);
     }

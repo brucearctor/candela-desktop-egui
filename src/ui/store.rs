@@ -14,7 +14,6 @@ use crate::domain::usage::{self, ModelBreakdown, TimeRange, UsageSummary};
 use crate::services::config::{ConfigStore, LoadedConfig};
 use crate::services::local_api::{LocalApi, MAX_SPANS, snapshot_from_spans};
 use crate::services::notify::{self, Notifier, SystemNotifier};
-use crate::services::paths::Paths;
 use crate::services::rpc::ConnectClient;
 use crate::services::team;
 
@@ -46,11 +45,12 @@ pub struct DashboardStore {
 
 impl DashboardStore {
     pub fn new(_cx: &mut Context<Self>) -> Self {
-        let (config, warnings) = match ConfigStore::new(Paths::from_env()).load() {
+        let store = ConfigStore::from_env();
+        let (config, warnings) = match store.load() {
             Ok(loaded) => (loaded, Vec::new()),
             // A config that cannot be read is a state the app survives: the
             // defaults keep it usable and the warning reaches the UI.
-            Err(error) => (unreachable_config(), vec![error.to_string()]),
+            Err(error) => (failed_config(&store), vec![error.to_string()]),
         };
 
         let mut config = config;
@@ -153,9 +153,10 @@ impl DashboardStore {
     /// Re-reads the config after a settings write and rebuilds the proxy client,
     /// so the window reflects the file rather than the state it had at launch.
     pub fn reload_config(&mut self, cx: &mut Context<Self>) {
-        let (config, warnings) = match ConfigStore::new(Paths::from_env()).load() {
+        let store = ConfigStore::from_env();
+        let (config, warnings) = match store.load() {
             Ok(loaded) => (loaded, Vec::new()),
-            Err(error) => (unreachable_config(), vec![error.to_string()]),
+            Err(error) => (failed_config(&store), vec![error.to_string()]),
         };
 
         self.config = config;
@@ -505,12 +506,16 @@ fn ttl() -> jiff::SignedDuration {
     jiff::SignedDuration::from_secs(CACHE_TTL.as_secs() as i64)
 }
 
-/// A config that could not even be named, used so the store always exists.
-fn unreachable_config() -> LoadedConfig {
-    let mut config = LoadedConfig::missing(std::path::PathBuf::new());
-    config
-        .warnings
-        .push("could not resolve a config path".to_owned());
+/// A config that failed to parse, still pointing at the file that failed.
+///
+/// Without the path, Settings cannot offer the editor that fixes it, and the
+/// shell mistakes a broken file for a missing one and shows the first-run wizard.
+fn failed_config(store: &ConfigStore) -> LoadedConfig {
+    let path = store.resolve_path().unwrap_or_default();
+    let mut config = LoadedConfig::missing(path.clone());
+    if path.is_file() {
+        config.source = crate::services::config::ConfigSource::File;
+    }
     config
 }
 
@@ -611,8 +616,10 @@ pub fn team_proxy_base(config: &crate::domain::config::CandelaConfig) -> Option<
 mod tests {
     // Explicit imports: this module globs `gpui_kit::*`, so `use super::*` would
     // shadow the builtin `#[test]` attribute.
-    use super::{DashboardStore, model_summary, team_proxy_base};
+    use super::{DashboardStore, failed_config, model_summary, team_proxy_base};
     use crate::domain::config::CandelaConfig;
+    use crate::services::config::{ConfigSource, ConfigStore};
+    use crate::services::paths::{Paths, Platform};
 
     fn team_snapshot(
         calls: u64,
@@ -749,5 +756,24 @@ mod tests {
             ..CandelaConfig::default()
         };
         assert_eq!(team_proxy_base(&empty_remote), None);
+    }
+
+    #[test]
+    fn a_broken_file_keeps_its_path_and_counts_as_existing() {
+        let dir = std::env::temp_dir().join("candela-store-tests");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("broken.yaml");
+        std::fs::write(&file, "- not\n- a map\n").unwrap();
+
+        let paths = Paths::new(
+            [("HOME".to_owned(), dir.display().to_string())],
+            Platform::Linux,
+        );
+        let store = ConfigStore::with_explicit_path(paths, &file);
+        let loaded = failed_config(&store);
+
+        assert_eq!(loaded.path, file);
+        assert_eq!(loaded.source, ConfigSource::File);
+        assert!(loaded.exists(), "a broken file is still a file to edit");
     }
 }

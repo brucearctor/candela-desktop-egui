@@ -16,6 +16,7 @@ use crate::domain::config::{
     ProviderConfig, VertexAi,
 };
 use crate::services::paths::{PathError, Paths};
+use crate::services::preferences::Preferences;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConfigError {
@@ -76,6 +77,29 @@ pub struct ConfigStore {
     paths: Paths,
     /// Explicit override, from `--config` or tests.
     explicit: Option<PathBuf>,
+    /// Chosen in Settings and remembered in `desktop.json`.
+    preferred: Option<PathBuf>,
+}
+
+/// Where the path on screen came from, so Diagnostics can explain why the app
+/// is not reading the default file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConfigOrigin {
+    Explicit,
+    Environment,
+    Saved,
+    PlatformDefault,
+}
+
+impl ConfigOrigin {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Explicit => "from --config",
+            Self::Environment => "from $CANDELA_CONFIG",
+            Self::Saved => "chosen in Settings",
+            Self::PlatformDefault => "platform default",
+        }
+    }
 }
 
 impl ConfigStore {
@@ -83,6 +107,21 @@ impl ConfigStore {
         Self {
             paths,
             explicit: None,
+            preferred: None,
+        }
+    }
+
+    /// The app's usual constructor: `--config`, `$CANDELA_CONFIG`, the path saved
+    /// in Settings, then the platform default.
+    pub fn from_env() -> Self {
+        let paths = Paths::from_env();
+        let explicit = cli_config_path(std::env::args().skip(1));
+        let preferred = Preferences::load_or_default(&paths).config_path;
+
+        Self {
+            paths,
+            explicit,
+            preferred,
         }
     }
 
@@ -90,6 +129,15 @@ impl ConfigStore {
         Self {
             paths,
             explicit: Some(path.into()),
+            preferred: None,
+        }
+    }
+
+    pub fn with_preferred_path(paths: Paths, path: impl Into<PathBuf>) -> Self {
+        Self {
+            paths,
+            explicit: None,
+            preferred: Some(path.into()),
         }
     }
 
@@ -97,10 +145,11 @@ impl ConfigStore {
         &self.paths
     }
 
-    /// Search order: explicit path, `$CANDELA_CONFIG`, then the platform
-    /// default. On Windows a Unix-style `~/.config/candela/config.yaml` wins
-    /// over `%APPDATA%\candela`, because that is where `candela init` may have
-    /// written it and the CLI looks there first.
+    /// Search order: explicit path, `$CANDELA_CONFIG`, the path saved in
+    /// Settings, then the platform default. On Windows a Unix-style
+    /// `~/.config/candela/config.yaml` wins over `%APPDATA%\candela`, because
+    /// that is where `candela init` may have written it and the CLI looks there
+    /// first.
     pub fn resolve_path(&self) -> Result<PathBuf, PathError> {
         if let Some(path) = &self.explicit {
             return Ok(path.clone());
@@ -108,6 +157,10 @@ impl ConfigStore {
 
         if let Some(env_path) = self.paths.env_var("CANDELA_CONFIG") {
             return Ok(PathBuf::from(env_path));
+        }
+
+        if let Some(path) = &self.preferred {
+            return Ok(path.clone());
         }
 
         if self.paths.platform() == crate::services::paths::Platform::Windows
@@ -120,6 +173,18 @@ impl ConfigStore {
         }
 
         self.paths.config_path()
+    }
+
+    pub fn origin(&self) -> ConfigOrigin {
+        if self.explicit.is_some() {
+            ConfigOrigin::Explicit
+        } else if self.paths.env_var("CANDELA_CONFIG").is_some() {
+            ConfigOrigin::Environment
+        } else if self.preferred.is_some() {
+            ConfigOrigin::Saved
+        } else {
+            ConfigOrigin::PlatformDefault
+        }
     }
 
     pub fn exists(&self) -> bool {
@@ -168,6 +233,81 @@ impl ConfigStore {
             warnings: parsed.warnings,
         })
     }
+}
+
+/// Reads the file exactly as the service sees it. A missing file is an empty
+/// editor rather than an error, because Settings is also where one is created.
+pub fn read_text(path: &Path) -> Result<String, ConfigError> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(error) => Err(ConfigError::Io {
+            path: path.to_path_buf(),
+            message: error.to_string(),
+        }),
+    }
+}
+
+/// Validates the text with the same parser the app reads with, then writes it
+/// atomically. Returns the parser's warnings so the editor can show what the
+/// service will ignore.
+pub fn save_text(path: &Path, text: &str) -> Result<Vec<String>, ConfigError> {
+    let parsed = parse_str(text).map_err(|message| ConfigError::Parse {
+        path: path.to_path_buf(),
+        message,
+    })?;
+
+    write_atomic(path, text)?;
+    Ok(parsed.warnings)
+}
+
+/// A half-written config is worse than a failed save: the CLI reads this file on
+/// startup, and a truncated one makes every provider look unconfigured.
+pub fn write_atomic(path: &Path, contents: &str) -> Result<(), ConfigError> {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(parent).map_err(|error| ConfigError::Io {
+        path: path.to_path_buf(),
+        message: error.to_string(),
+    })?;
+
+    let temporary = path.with_extension("yaml.tmp");
+    std::fs::write(&temporary, contents).map_err(|error| ConfigError::Io {
+        path: temporary.clone(),
+        message: error.to_string(),
+    })?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o600));
+    }
+
+    std::fs::rename(&temporary, path).map_err(|error| ConfigError::Io {
+        path: path.to_path_buf(),
+        message: error.to_string(),
+    })
+}
+
+/// `--config <path>` or `--config=<path>` on the command line, if present.
+pub fn cli_config_path<I>(args: I) -> Option<PathBuf>
+where
+    I: IntoIterator<Item = String>,
+{
+    let mut args = args.into_iter();
+
+    while let Some(arg) = args.next() {
+        if let Some(value) = arg.strip_prefix("--config=") {
+            return (!value.is_empty() && !value.starts_with('-')).then(|| PathBuf::from(value));
+        }
+        if arg == "--config" {
+            return args
+                .next()
+                .filter(|value| !value.is_empty() && !value.starts_with('-'))
+                .map(PathBuf::from);
+        }
+    }
+
+    None
 }
 
 #[derive(Debug)]
@@ -638,6 +778,92 @@ optimizations:
         assert_eq!(
             ConfigStore::new(paths).resolve_path().unwrap(),
             Path::new("/home/dev/.config/candela/config.yaml")
+        );
+    }
+
+    #[test]
+    fn a_saved_path_is_used_after_the_environment_and_before_the_default() {
+        let paths = Paths::new(
+            [("HOME".to_owned(), "/home/dev".to_owned())],
+            Platform::Linux,
+        );
+
+        let saved = ConfigStore::with_preferred_path(paths.clone(), "/srv/team/candela.yaml");
+        assert_eq!(
+            saved.resolve_path().unwrap(),
+            Path::new("/srv/team/candela.yaml")
+        );
+        assert_eq!(saved.origin(), ConfigOrigin::Saved);
+
+        let explicit = ConfigStore::with_explicit_path(paths, "/tmp/from-cli.yaml");
+        assert_eq!(
+            explicit.resolve_path().unwrap(),
+            Path::new("/tmp/from-cli.yaml")
+        );
+        assert_eq!(explicit.origin(), ConfigOrigin::Explicit);
+    }
+
+    #[test]
+    fn the_environment_wins_over_a_saved_path() {
+        let paths = Paths::new(
+            [
+                ("HOME".to_owned(), "/home/dev".to_owned()),
+                ("CANDELA_CONFIG".to_owned(), "/tmp/env.yaml".to_owned()),
+            ],
+            Platform::Linux,
+        );
+
+        let store = ConfigStore::with_preferred_path(paths, "/srv/saved.yaml");
+        assert_eq!(store.resolve_path().unwrap(), Path::new("/tmp/env.yaml"));
+        assert_eq!(store.origin(), ConfigOrigin::Environment);
+    }
+
+    #[test]
+    fn the_config_flag_is_read_in_both_spellings() {
+        fn args(values: &[&str]) -> Vec<String> {
+            values.iter().map(|value| (*value).to_owned()).collect()
+        }
+
+        assert_eq!(
+            cli_config_path(args(&["--config", "/tmp/one.yaml"])),
+            Some(PathBuf::from("/tmp/one.yaml"))
+        );
+        assert_eq!(
+            cli_config_path(args(&["--config=/tmp/two.yaml", "--page", "settings"])),
+            Some(PathBuf::from("/tmp/two.yaml"))
+        );
+        assert_eq!(cli_config_path(args(&["--config="])), None);
+        assert_eq!(cli_config_path(args(&["--page", "settings"])), None);
+        assert_eq!(
+            cli_config_path(args(&["--config", "--page", "settings"])),
+            None,
+            "a following flag is not a path"
+        );
+    }
+
+    #[test]
+    fn saving_text_validates_it_before_writing_and_returns_warnings() {
+        let dir = std::env::temp_dir().join("candela-config-save-tests");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("service.yaml");
+
+        let warnings = save_text(&file, "# a comment\nport: 9090\n").unwrap();
+        assert!(warnings.is_empty());
+        assert!(std::fs::read_to_string(&file).unwrap().contains("9090"));
+
+        let error = save_text(&file, "- not\n- a mapping\n").unwrap_err();
+        assert!(error.to_string().contains("not valid YAML"), "{error}");
+        assert!(
+            std::fs::read_to_string(&file).unwrap().contains("9090"),
+            "an invalid draft must not replace the file"
+        );
+    }
+
+    #[test]
+    fn a_missing_file_reads_as_an_empty_editor() {
+        assert_eq!(
+            read_text(Path::new("/tmp/candela-does-not-exist-here.yaml")).unwrap(),
+            ""
         );
     }
 

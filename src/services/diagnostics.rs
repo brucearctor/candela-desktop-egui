@@ -25,26 +25,31 @@ pub fn run() -> Report {
     let paths = Paths::from_env();
     let mut entries = Vec::new();
 
-    let store = ConfigStore::new(paths.clone());
+    let store = ConfigStore::from_env();
     let loaded = store.load();
 
     let config = match &loaded {
         Ok(loaded) => {
+            entries.push(DiagnosticEntry::info(
+                "Service config path",
+                format!("{} ({})", loaded.path.display(), store.origin().label()),
+            ));
+
             if loaded.exists() {
                 entries.push(DiagnosticEntry::pass(
-                    "Config file",
+                    "Service config",
                     loaded.path.display().to_string(),
                 ));
             } else {
                 entries.push(DiagnosticEntry::warn(
-                    "Config file",
+                    "Service config",
                     format!("no file at {} — defaults in use", loaded.path.display()),
                 ));
             }
             Some(loaded.clone())
         }
         Err(error) => {
-            entries.push(DiagnosticEntry::fail("Config file", error.to_string()));
+            entries.push(DiagnosticEntry::fail("Service config", error.to_string()));
             None
         }
     };
@@ -52,16 +57,19 @@ pub fn run() -> Report {
     if let Some(loaded) = &config {
         let issues = loaded.config.validate();
         if issues.is_empty() {
-            entries.push(DiagnosticEntry::pass("Config validation", "no problems"));
+            entries.push(DiagnosticEntry::pass(
+                "Service config validation",
+                "no problems",
+            ));
         }
         for issue in issues {
             let detail = format!("{} ({})", issue.message, issue.field);
             entries.push(match issue.severity {
                 crate::domain::config::Severity::Error => {
-                    DiagnosticEntry::fail("Config validation", detail)
+                    DiagnosticEntry::fail("Service config validation", detail)
                 }
                 crate::domain::config::Severity::Warning => {
-                    DiagnosticEntry::warn("Config validation", detail)
+                    DiagnosticEntry::warn("Service config validation", detail)
                 }
             });
         }
@@ -157,7 +165,7 @@ fn cli_check(paths: &Paths) -> DiagnosticEntry {
 
     DiagnosticEntry::fail(
         "Candela CLI",
-        "not found on PATH or in the usual install locations",
+        "not found on PATH or in the usual install locations — install it from Settings",
     )
 }
 
