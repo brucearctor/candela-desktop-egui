@@ -119,12 +119,13 @@ fn install_with(
     }
 
     if let Some(mise_binary) = mise_binary {
-        // Naming `go` limits mise to that tool, so an unrelated broken global
-        // tool cannot fail the install. The Go that mise manages reaches the
+        // Naming `go@latest` limits mise to that tool, so an unrelated broken
+        // global tool cannot fail the install, and it works when Go is installed
+        // but has no default version set. The Go that mise manages reaches the
         // child even when the app was launched without an activated shell.
         let mise_outcome = run(
             &mise_binary,
-            &["exec", "go", "--", "go", "install", GO_PACKAGE],
+            &["exec", "go@latest", "--", "go", "install", GO_PACKAGE],
             "mise",
             paths,
         );
@@ -305,7 +306,7 @@ mod tests {
         }
 
         let args = std::fs::read_to_string(log).unwrap();
-        assert!(args.contains("exec go -- go install"), "{args}");
+        assert!(args.contains("exec go@latest -- go install"), "{args}");
         assert!(args.contains(GO_PACKAGE), "{args}");
     }
 
