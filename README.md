@@ -48,7 +48,13 @@ output ratio.
 
 ### Settings
 Config written back with comments intact, prompt-caching controls, optimizations,
-start-at-login, the IDE integration below, and the update check.
+start-at-login, the IDE integration below, and the update check. A dedicated
+service section finds or installs the `candela` CLI, points the app at any
+`config.yaml` on disk (typed, or chosen with the desktop's own file picker, and
+remembered across launches), and edits that file as raw YAML in a text box.
+Saving validates it with the same parser the app loads with.
+The Diagnostics page validates that same resolved file, so an override in
+another directory cannot hide a broken config.
 
 ### Diagnostics
 CLI, config, proxy, runtime and credential checks from one button. Every failure

@@ -5,9 +5,9 @@
 //! hand. After a write the config is re-read and the proxy client rebuilt, so the
 //! window shows the state the file now has rather than the state it had.
 
-use gpui_kit::base::input::{InputEvent, InputState};
+use gpui_kit::base::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::Input;
+use gpui_kit::component::input::{Input, Textarea};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
@@ -19,9 +19,15 @@ use crate::domain::format;
 use crate::domain::update::{InstallChannel, UpdateStatus};
 use crate::services::autostart;
 use crate::services::brew;
+use crate::services::config;
 use crate::services::config_edit;
+use crate::services::file_picker;
 use crate::services::ide;
+use crate::services::install;
+use crate::services::paths::Paths;
+use crate::services::preferences;
 use crate::services::update;
+use crate::ui::process_store::ProcessStore;
 use crate::ui::store::DashboardStore;
 use crate::ui::update_store::UpdateStore;
 use crate::ui::widgets;
@@ -45,8 +51,20 @@ impl IdeTarget {
 
 pub struct SettingsPage {
     store: Entity<DashboardStore>,
+    /// Shared so a new config path reaches the proxy this app spawns.
+    processes: Entity<ProcessStore>,
     port_input: Entity<InputState>,
+    config_path_input: Entity<InputState>,
+    yaml_input: Entity<TextareaState>,
     message: Option<(bool, String)>,
+    path_status: Option<(bool, String)>,
+    yaml_status: Option<(bool, String)>,
+    /// The editor holds text the file does not, so a structured edit must not
+    /// replace it behind the user's back.
+    yaml_dirty: bool,
+    install_status: Option<(bool, String)>,
+    install_running: bool,
+    service_binary: Option<std::path::PathBuf>,
     ide_status: Option<(bool, String)>,
     /// Found under the home directory.
     ide_projects: Vec<std::path::PathBuf>,
@@ -61,16 +79,29 @@ pub struct SettingsPage {
 impl SettingsPage {
     pub fn new(
         store: Entity<DashboardStore>,
+        processes: Entity<ProcessStore>,
         updates: Entity<UpdateStore>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let port = store.read(cx).port().to_string();
+        let loaded = store.read(cx).config().clone();
+        let port = loaded.config.port.to_string();
         let port_input = cx.new(|cx| {
             let mut state = InputState::new(window, cx).placeholder("8181");
             state.set_value(port, window, cx);
             state
         });
+
+        let config_path = loaded.path.display().to_string();
+        let config_path_input = cx.new(|cx| {
+            let mut state = InputState::new(window, cx)
+                .placeholder("~/.config/candela/config.yaml or any absolute path");
+            state.set_value(config_path, window, cx);
+            state
+        });
+
+        let raw = config::read_text(&loaded.path).unwrap_or_default();
+        let yaml_input = cx.new(|cx| TextareaState::new(window, cx).default_value(raw));
 
         // Clear the "saved" note as soon as the field diverges from the file.
         cx.subscribe_in(
@@ -85,14 +116,48 @@ impl SettingsPage {
         )
         .detach();
 
+        cx.subscribe_in(
+            &config_path_input,
+            window,
+            |this, _, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.path_status = None;
+                    cx.notify();
+                }
+            },
+        )
+        .detach();
+
+        cx.subscribe_in(
+            &yaml_input,
+            window,
+            |this, _, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.yaml_dirty = true;
+                    this.yaml_status = None;
+                    cx.notify();
+                }
+            },
+        )
+        .detach();
+
         // The store changes from its own background task, so this page repaints
         // when a check lands rather than only when the next click asks.
         cx.observe(&updates, |_, _, cx| cx.notify()).detach();
 
         Self {
             store,
+            processes,
             port_input,
+            config_path_input,
+            yaml_input,
             message: None,
+            path_status: None,
+            yaml_status: None,
+            yaml_dirty: false,
+            install_status: None,
+            install_running: false,
+            service_binary: install::detect(&Paths::from_env()),
             ide_status: None,
             ide_projects: Vec::new(),
             ide_scanning: false,
@@ -249,6 +314,7 @@ impl SettingsPage {
 
     fn apply_setting(
         &mut self,
+        window: &mut Window,
         cx: &mut Context<Self>,
         edit: impl FnOnce(&std::path::Path) -> Result<(), crate::services::config::ConfigError>,
     ) {
@@ -264,17 +330,258 @@ impl SettingsPage {
             Ok(()) => {
                 self.message = Some((true, "saved".to_owned()));
                 self.store.update(cx, |store, cx| store.reload_config(cx));
+                self.refresh_after_write(window, cx);
             }
             Err(error) => self.message = Some((false, error.to_string())),
         }
         cx.notify();
     }
 
-    fn apply_port(&mut self, cx: &mut Context<Self>) {
+    /// Mirrors the file into the fields that can go stale after a write.
+    ///
+    /// The YAML editor is left alone while it holds unsaved text: replacing it
+    /// would discard what the user is typing to show them a toggle they just hit.
+    fn refresh_after_write(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let loaded = self.store.read(cx).config().clone();
+
+        self.port_input.update(cx, |state, cx| {
+            state.set_value(loaded.config.port.to_string(), window, cx);
+        });
+
+        if !self.yaml_dirty {
+            let raw = config::read_text(&loaded.path).unwrap_or_default();
+            self.yaml_input
+                .update(cx, |state, cx| state.set_value(raw, window, cx));
+        }
+
+        self.sync_processes(cx);
+    }
+
+    fn sync_processes(&mut self, cx: &mut Context<Self>) {
+        let loaded = self.store.read(cx).config().clone();
+        let providers: Vec<String> = loaded
+            .config
+            .providers
+            .iter()
+            .map(|provider| provider.name.clone())
+            .collect();
+        let port = loaded.config.port;
+        let lm_studio_port = loaded.config.lm_studio_port;
+        let auto_start_proxy = loaded.config.auto_start_proxy;
+        let path = loaded.path;
+
+        self.processes.update(cx, |processes, _| {
+            processes.set_config_path(path);
+            processes.configure(providers, port, lm_studio_port, auto_start_proxy);
+        });
+    }
+
+    /// Reads the file again and replaces every field, including unsaved text.
+    pub fn reload_from_disk(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.store.update(cx, |store, cx| store.reload_config(cx));
+
+        let loaded = self.store.read(cx).config().clone();
+        self.config_path_input.update(cx, |state, cx| {
+            state.set_value(loaded.path.display().to_string(), window, cx);
+        });
+        self.port_input.update(cx, |state, cx| {
+            state.set_value(loaded.config.port.to_string(), window, cx);
+        });
+        let raw = config::read_text(&loaded.path).unwrap_or_default();
+        self.yaml_input
+            .update(cx, |state, cx| state.set_value(raw, window, cx));
+        self.yaml_dirty = false;
+        self.sync_processes(cx);
+        self.processes
+            .update(cx, |processes, cx| processes.detect(cx));
+        self.message = None;
+        self.yaml_status = None;
+        cx.notify();
+    }
+
+    /// Saves the path typed in the field. An empty value clears the override and
+    /// returns to the normal search order.
+    pub fn apply_config_path(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = Paths::from_env();
+        let typed = self.config_path_input.read(cx).value().trim().to_owned();
+
+        let outcome = if typed.is_empty() {
+            preferences::set_config_path(&paths, None)
+        } else {
+            let home = paths.home_dir().ok();
+            let expanded = expand_home(&typed, home.as_deref());
+            if !expanded.is_absolute() {
+                self.path_status = Some((
+                    false,
+                    format!(
+                        "{} is not an absolute path — relative paths depend on where the app started",
+                        expanded.display()
+                    ),
+                ));
+                cx.notify();
+                return;
+            }
+            preferences::set_config_path(&paths, Some(expanded.as_path()))
+        };
+
+        match outcome {
+            Ok(()) => {
+                self.store.update(cx, |store, cx| store.reload_config(cx));
+                let loaded = self.store.read(cx).config().clone();
+                self.config_path_input.update(cx, |state, cx| {
+                    state.set_value(loaded.path.display().to_string(), window, cx);
+                });
+                self.port_input.update(cx, |state, cx| {
+                    state.set_value(loaded.config.port.to_string(), window, cx);
+                });
+                let raw = config::read_text(&loaded.path).unwrap_or_default();
+                self.yaml_input
+                    .update(cx, |state, cx| state.set_value(raw, window, cx));
+                self.yaml_dirty = false;
+                self.sync_processes(cx);
+                self.processes
+                    .update(cx, |processes, cx| processes.detect(cx));
+
+                self.path_status = Some(if loaded.exists() {
+                    (true, format!("using {}", loaded.path.display()))
+                } else {
+                    (
+                        false,
+                        format!(
+                            "{} does not exist yet — save the editor to create it",
+                            loaded.path.display()
+                        ),
+                    )
+                });
+            }
+            Err(error) => self.path_status = Some((false, error.to_string())),
+        }
+        cx.notify();
+    }
+
+    /// Opens the desktop's own file chooser, when it has one.
+    pub fn browse_config(&mut self, cx: &mut Context<Self>) {
+        self.path_status = Some((true, "choosing a file…".to_owned()));
+        cx.notify();
+
+        let paths = Paths::from_env();
+        let start = self
+            .store
+            .read(cx)
+            .config()
+            .path
+            .parent()
+            .filter(|parent| parent.is_dir())
+            .map(std::path::Path::to_path_buf)
+            .or_else(|| paths.home_dir().ok())
+            .unwrap_or_else(|| std::path::PathBuf::from("."));
+
+        cx.spawn(async move |this, cx| {
+            let picked = cx
+                .background_executor()
+                .spawn(
+                    async move { file_picker::pick(&paths, "Choose the Candela config", &start) },
+                )
+                .await;
+
+            this.update_in(cx, |this, window, cx| match picked {
+                Ok(Some(path)) => {
+                    this.config_path_input.update(cx, |state, cx| {
+                        state.set_value(path.display().to_string(), window, cx);
+                    });
+                    this.apply_config_path(window, cx);
+                }
+                Ok(None) => {
+                    this.path_status = None;
+                    cx.notify();
+                }
+                Err(error) => {
+                    this.path_status = Some((false, error));
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Saves the editor's text after the same validation the app uses on load.
+    pub fn save_yaml(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let path = self.store.read(cx).config().path.clone();
+        if path.as_os_str().is_empty() {
+            self.yaml_status = Some((false, "no config file to write".to_owned()));
+            cx.notify();
+            return;
+        }
+
+        let text = self.yaml_input.read(cx).value().to_string();
+        match config::save_text(&path, &text) {
+            Ok(warnings) => {
+                self.yaml_dirty = false;
+                self.store.update(cx, |store, cx| store.reload_config(cx));
+                self.refresh_after_write(window, cx);
+                self.processes
+                    .update(cx, |processes, cx| processes.detect(cx));
+
+                self.yaml_status = Some(if warnings.is_empty() {
+                    (true, format!("saved {}", path.display()))
+                } else {
+                    (
+                        true,
+                        format!(
+                            "saved with {} warning(s): {}",
+                            warnings.len(),
+                            warnings.join("; ")
+                        ),
+                    )
+                });
+            }
+            Err(error) => self.yaml_status = Some((false, error.to_string())),
+        }
+        cx.notify();
+    }
+
+    /// Installs the CLI and then asks the process table to look again.
+    pub fn install_service(&mut self, cx: &mut Context<Self>) {
+        if self.install_running {
+            return;
+        }
+        self.install_running = true;
+        self.install_status = Some((true, "installing candela…".to_owned()));
+        cx.notify();
+
+        let paths = Paths::from_env();
+
+        cx.spawn(async move |this, cx| {
+            let outcome = cx
+                .background_executor()
+                .spawn(async move { install::install(&paths) })
+                .await;
+
+            this.update(cx, |this, cx| {
+                this.install_running = false;
+                this.service_binary = install::detect(&Paths::from_env());
+
+                this.install_status = Some(match outcome {
+                    Ok(outcome) => {
+                        this.processes
+                            .update(cx, |processes, cx| processes.detect(cx));
+                        (true, outcome.message())
+                    }
+                    Err(error) => (false, error.to_string()),
+                });
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn apply_port(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let raw = self.port_input.read(cx).value().to_string();
         match raw.trim().parse::<u16>() {
             Ok(port) if port > 0 => {
-                self.apply_setting(cx, |path| config_edit::set_port(path, port))
+                self.apply_setting(window, cx, |path| config_edit::set_port(path, port))
             }
             _ => {
                 self.message = Some((false, format!("`{raw}` is not a port")));
@@ -312,13 +619,15 @@ impl Render for SettingsPage {
                     .gap_4()
                     .p_6()
                     .overflow_y_scrollbar()
+                    .child(self.service_section(cx))
+                    .child(self.service_config_section(cx))
                     .child(self.connection_section(&config, cx))
                     .child(self.login_section(cx))
                     .child(self.update_section(cx))
                     .child(self.ide_section(cx))
                     .child(self.caching_section(&config, cx))
                     .child(self.optimizations_section(&config, cx))
-                    .child(issues_section(&issues, cx))
+                    .child(issues_section(&issues, &loaded.warnings, cx))
                     .child(self.advanced_section(&loaded, cx)),
             )
     }
@@ -342,16 +651,182 @@ impl SettingsPage {
         }
 
         row.child({
-            let store = self.store.clone();
             Button::new("settings-reload")
                 .label("Reload")
                 .small()
                 .outline()
-                .on_click(move |_, _, cx| {
-                    store.update(cx, |store, cx| store.reload_config(cx));
-                })
+                .on_click(cx.listener(|this, _, window, cx| this.reload_from_disk(window, cx)))
         })
         .into_any_element()
+    }
+
+    fn service_section(&self, cx: &mut Context<Self>) -> AnyElement {
+        let binary = self
+            .service_binary
+            .as_ref()
+            .map(|path| path.display().to_string());
+
+        let install_control = if binary.is_none() {
+            Button::new("service-install")
+                .label(if self.install_running {
+                    "Installing…"
+                } else {
+                    "Install"
+                })
+                .small()
+                .primary()
+                .when(!self.install_running, |button| {
+                    button.on_click(cx.listener(|this, _, _, cx| this.install_service(cx)))
+                })
+                .into_any_element()
+        } else {
+            div().into_any_element()
+        };
+
+        let mut body = v_flex()
+            .gap_3()
+            .child(field_row(
+                "Candela service",
+                match &binary {
+                    Some(path) => format!("found at {path}"),
+                    None => "not found on PATH or in the usual install locations".to_owned(),
+                },
+                install_control,
+                cx,
+            ))
+            .child(field_row(
+                "Config file",
+                "Any absolute path. A proxy started from here receives it as CANDELA_CONFIG."
+                    .to_owned(),
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .w(px(340.))
+                            .min_w_0()
+                            .child(Input::new(&self.config_path_input).small()),
+                    )
+                    .child(
+                        Button::new("config-path-apply")
+                            .label("Use")
+                            .small()
+                            .outline()
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.apply_config_path(window, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("config-path-browse")
+                            .label("Browse…")
+                            .small()
+                            .ghost()
+                            .on_click(cx.listener(|this, _, _, cx| this.browse_config(cx))),
+                    )
+                    .child(
+                        Button::new("config-path-default")
+                            .label("Default")
+                            .small()
+                            .ghost()
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.config_path_input.update(cx, |state, cx| {
+                                    state.set_value("", window, cx);
+                                });
+                                this.apply_config_path(window, cx);
+                            })),
+                    )
+                    .into_any_element(),
+                cx,
+            ));
+
+        if let Some((ok, text)) = &self.path_status {
+            body = body.child(status_line(*ok, text.clone(), cx));
+        }
+        if let Some((ok, text)) = &self.install_status {
+            body = body.child(status_line(*ok, text.clone(), cx));
+        }
+
+        section(
+            "Candela service",
+            "Installs the CLI with Homebrew, mise, or Go when it is missing, and points both the app and the proxy at one config file.",
+            cx,
+            body,
+        )
+    }
+
+    fn service_config_section(&self, cx: &mut Context<Self>) -> AnyElement {
+        let loaded = self.store.read(cx).config().clone();
+        let modified = loaded
+            .modified_at
+            .map(format::date_time)
+            .unwrap_or_else(|| "unknown".to_owned());
+
+        let mut controls = h_flex()
+            .items_center()
+            .gap_2()
+            .child(
+                Button::new("yaml-save")
+                    .label("Save")
+                    .small()
+                    .primary()
+                    .on_click(cx.listener(|this, _, window, cx| this.save_yaml(window, cx))),
+            )
+            .child(
+                Button::new("yaml-reload")
+                    .label("Reload")
+                    .small()
+                    .ghost()
+                    .on_click(cx.listener(|this, _, window, cx| this.reload_from_disk(window, cx))),
+            );
+
+        if self.yaml_dirty {
+            controls = controls.child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().warning)
+                    .child("unsaved changes"),
+            );
+        }
+
+        let mut body = v_flex()
+            .gap_3()
+            .child(kv(
+                "Path",
+                if loaded.path.as_os_str().is_empty() {
+                    "not resolved".to_owned()
+                } else {
+                    loaded.path.display().to_string()
+                },
+                cx,
+            ))
+            .child(kv("Last modified", modified, cx))
+            .child(
+                div()
+                    .w_full()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .overflow_hidden()
+                    .child(
+                        Textarea::new(&self.yaml_input)
+                            .w_full()
+                            .h(px(340.))
+                            .font_family("monospace")
+                            .text_sm(),
+                    ),
+            )
+            .child(controls);
+
+        if let Some((ok, text)) = &self.yaml_status {
+            body = body.child(status_line(*ok, text.clone(), cx));
+        }
+
+        section(
+            "Service configuration",
+            "The raw YAML the service reads. Save validates it with the same parser the app loads it with, and an invalid draft is never written.",
+            cx,
+            body,
+        )
     }
 
     fn connection_section(
@@ -381,7 +856,9 @@ impl SettingsPage {
                                 .label("Apply")
                                 .small()
                                 .outline()
-                                .on_click(cx.listener(|this, _, _, cx| this.apply_port(cx))),
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.apply_port(window, cx)),
+                                ),
                         )
                         .into_any_element(),
                     cx,
@@ -391,9 +868,9 @@ impl SettingsPage {
                     "Runs `candela start` when the app opens.".to_owned(),
                     Switch::new("settings-auto-start")
                         .checked(config.auto_start_proxy)
-                        .on_click(cx.listener(|this, _, _, cx| {
+                        .on_click(cx.listener(|this, _, window, cx| {
                             let enabled = !this.store.read(cx).config().config.auto_start_proxy;
-                            this.apply_setting(cx, |path| {
+                            this.apply_setting(window, cx, |path| {
                                 config_edit::set_auto_start_proxy(path, enabled)
                             });
                         }))
@@ -694,8 +1171,10 @@ impl SettingsPage {
                         ),
                     ],
                     cx,
-                    |this, mode, cx| {
-                        this.apply_setting(cx, |path| config_edit::set_caching_mode(path, mode))
+                    |this, mode, window, cx| {
+                        this.apply_setting(window, cx, |path| {
+                            config_edit::set_caching_mode(path, mode)
+                        })
                     },
                 ),
                 cx,
@@ -713,8 +1192,10 @@ impl SettingsPage {
                         ("1h", anthropic.ttl == CacheTtl::OneHour, CacheTtl::OneHour),
                     ],
                     cx,
-                    |this, ttl, cx| {
-                        this.apply_setting(cx, |path| config_edit::set_cache_ttl(path, &ttl))
+                    |this, ttl, window, cx| {
+                        this.apply_setting(window, cx, |path| {
+                            config_edit::set_cache_ttl(path, &ttl)
+                        })
                     },
                 ),
                 cx,
@@ -748,8 +1229,8 @@ impl SettingsPage {
                     "Answers repeated prompts without a provider call".to_owned(),
                     Switch::new("settings-semantic")
                         .checked(semantic)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.apply_setting(cx, |path| {
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.apply_setting(window, cx, |path| {
                                 config_edit::set_optimizations(path, !semantic, compression)
                             });
                         }))
@@ -761,8 +1242,8 @@ impl SettingsPage {
                     "Trims long histories before they are sent".to_owned(),
                     Switch::new("settings-compression")
                         .checked(compression)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.apply_setting(cx, |path| {
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.apply_setting(window, cx, |path| {
                                 config_edit::set_optimizations(path, semantic, !compression)
                             });
                         }))
@@ -859,7 +1340,7 @@ fn field_row(title: &'static str, hint: String, control: AnyElement, cx: &App) -
 fn option_row<T: Copy + 'static>(
     options: &[(&'static str, bool, T)],
     cx: &mut Context<SettingsPage>,
-    on_pick: impl Fn(&mut SettingsPage, T, &mut Context<SettingsPage>) + 'static,
+    on_pick: impl Fn(&mut SettingsPage, T, &mut Window, &mut Context<SettingsPage>) + 'static,
 ) -> AnyElement {
     let mut row = h_flex().items_center().gap_2();
     let on_pick = std::rc::Rc::new(on_pick);
@@ -872,22 +1353,43 @@ fn option_row<T: Copy + 'static>(
                 .small()
                 .when(active, |button| button.primary())
                 .when(!active, |button| button.ghost())
-                .on_click(cx.listener(move |this, _, _, cx| on_pick(this, value, cx))),
+                .on_click(cx.listener(move |this, _, window, cx| on_pick(this, value, window, cx))),
         );
     }
 
     row.into_any_element()
 }
 
-fn issues_section(issues: &[crate::domain::config::ConfigIssue], cx: &App) -> AnyElement {
+fn issues_section(
+    issues: &[crate::domain::config::ConfigIssue],
+    warnings: &[String],
+    cx: &App,
+) -> AnyElement {
     let mut list = v_flex().gap_2();
 
-    if issues.is_empty() {
+    if issues.is_empty() && warnings.is_empty() {
         list = list.child(
             div()
                 .text_xs()
                 .text_color(cx.theme().success)
                 .child("No problems found in the config."),
+        );
+    }
+
+    for warning in warnings {
+        list = list.child(
+            h_flex()
+                .gap_2()
+                .items_center()
+                .child(severity_badge("parse", cx.theme().warning))
+                .child(div().text_xs().child(warning.clone()))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_family("monospace")
+                        .text_color(cx.theme().muted_foreground)
+                        .child("file"),
+                ),
         );
     }
 
@@ -901,16 +1403,10 @@ fn issues_section(issues: &[crate::domain::config::ConfigIssue], cx: &App) -> An
             h_flex()
                 .gap_2()
                 .items_center()
-                .child(
-                    div()
-                        .px_1p5()
-                        .py_0p5()
-                        .rounded_sm()
-                        .bg(color.opacity(0.12))
-                        .text_xs()
-                        .text_color(color)
-                        .child(format!("{:?}", issue.severity).to_lowercase()),
-                )
+                .child(severity_badge(
+                    &format!("{:?}", issue.severity).to_lowercase(),
+                    color,
+                ))
                 .child(div().text_xs().child(issue.message.clone()))
                 .child(
                     div()
@@ -928,6 +1424,45 @@ fn issues_section(issues: &[crate::domain::config::ConfigIssue], cx: &App) -> An
         cx,
         list,
     )
+}
+
+fn severity_badge(label: &str, color: Hsla) -> AnyElement {
+    div()
+        .px_1p5()
+        .py_0p5()
+        .rounded_sm()
+        .bg(color.opacity(0.12))
+        .text_xs()
+        .text_color(color)
+        .child(label.to_owned())
+        .into_any_element()
+}
+
+fn status_line(ok: bool, text: String, cx: &App) -> AnyElement {
+    div()
+        .text_xs()
+        .text_color(if ok {
+            cx.theme().success
+        } else {
+            cx.theme().danger
+        })
+        .child(text)
+        .into_any_element()
+}
+
+/// `~` and `~/x` are what people type in a path field.
+fn expand_home(raw: &str, home: Option<&std::path::Path>) -> std::path::PathBuf {
+    if raw == "~"
+        && let Some(home) = home
+    {
+        return home.to_path_buf();
+    }
+    if let Some(rest) = raw.strip_prefix("~/")
+        && let Some(home) = home
+    {
+        return home.join(rest);
+    }
+    std::path::PathBuf::from(raw)
 }
 
 fn kv(label: &'static str, value: String, cx: &App) -> AnyElement {
@@ -957,6 +1492,7 @@ mod tests {
     // Explicit imports: this module globs `gpui_kit::*`, so `use super::*` would
     // shadow the builtin `#[test]` attribute.
     use crate::domain::config::{CacheTtl, CachingMode};
+    use crate::ui::pages::settings::expand_home;
 
     #[test]
     fn caching_controls_show_the_wire_spellings() {
@@ -966,5 +1502,24 @@ mod tests {
         assert_eq!(CachingMode::Auto.as_str(), "auto");
         assert_eq!(CachingMode::SystemOnly.as_str(), "system-only");
         assert_eq!(CacheTtl::OneHour.as_str(), "1h");
+    }
+
+    #[test]
+    fn a_tilde_path_becomes_the_home_directory() {
+        let home = std::path::Path::new("/home/dev");
+
+        assert_eq!(
+            expand_home("~", Some(home)),
+            std::path::PathBuf::from("/home/dev")
+        );
+        assert_eq!(
+            expand_home("~/candela/config.yaml", Some(home)),
+            std::path::PathBuf::from("/home/dev/candela/config.yaml")
+        );
+        assert_eq!(
+            expand_home("/srv/team/config.yaml", Some(home)),
+            std::path::PathBuf::from("/srv/team/config.yaml")
+        );
+        assert_eq!(expand_home("~", None), std::path::PathBuf::from("~"));
     }
 }

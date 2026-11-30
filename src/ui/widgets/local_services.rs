@@ -81,6 +81,8 @@ fn row(
         ProcessState::NotInstalled => {
             if kind.binary().is_none() {
                 "started from its own application".to_owned()
+            } else if kind == crate::domain::process::RuntimeKind::Proxy {
+                "not installed — install it from Settings".to_owned()
             } else {
                 "not installed or not found in PATH".to_owned()
             }

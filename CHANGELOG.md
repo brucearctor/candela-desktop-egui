@@ -2,6 +2,24 @@
 
 All notable changes to Candela Desktop are documented here.
 
+## Unreleased
+
+### Added
+
+- Settings can point the app and the proxy it starts at any `config.yaml` on
+  disk. The choice is remembered in `desktop.json`, and both the app and the
+  child process receive the same path (`CANDELA_CONFIG`).
+- Install the `candela` CLI from Settings when it is missing, through the
+  project's Homebrew tap, a mise-managed Go, or `go install`.
+- A raw YAML editor for the service configuration. Saving validates the file
+  with the app's own parser and writes it atomically; invalid drafts are refused.
+
+### Changed
+
+- Diagnostics now reports the resolved service config path and where the choice
+  came from (`--config`, `$CANDELA_CONFIG`, Settings, or the platform default),
+  and validates that same file.
+
 ## v0.9.0 — 2026-11-25
 
 ### Rewrite
