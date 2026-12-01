@@ -533,3 +533,17 @@ The raw YAML box saves by calling the same `parse_str` the app uses on load, the
 writes atomically with `0o600`. A draft that does not parse is rejected and the
 existing file is left untouched. The editor is not overwritten while it has
 unsaved text; a structured toggle says so instead of discarding the draft.
+
+## D31 — The span table follows the server's pages
+
+`TraceService.SearchSpans` answers one page at a time, 1000 rows at most per
+request. The table asked for exactly 200 and never followed `next_page_token`, so
+a 533-span window rendered 200 rows — and the header read "200 of 200", which
+looked like the whole range. `fetch_spans` now walks the token chain, with three
+ways out if the server misbehaves: an empty page, no next token, or the same
+token it was given. A page size is transport, not a cap.
+
+Solo mode is a different story and not ours to change: `/_local/api/traces`
+clamps `limit` to 200 inside the sidecar (`cmd/candela/traces_handler.go`), so the
+client asks for that maximum, no longer clamps it a second time, and the page
+still says the sample is the newest 200 spans.

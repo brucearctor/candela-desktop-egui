@@ -22,6 +22,9 @@ All notable changes to Candela Desktop are documented here.
 
 ### Fixed
 
+- Traces in team mode shows every span in the selected range: the table follows
+  the server's pages instead of stopping at the first 200. Solo mode is still
+  bounded by the sidecar's own 200-span endpoint, which the page says.
 - Scrolling a long table no longer slows down when a row is expanded: Traces and
   Search keep virtualizing while the detail is inline, and Catalog, Models ›
   Catalog and Models › Usage virtualize too. GPUI lays out every child of a

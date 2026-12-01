@@ -12,7 +12,7 @@ use jiff::Timestamp;
 use crate::domain::dashboard::Dashboard;
 use crate::domain::usage::{self, ModelBreakdown, TimeRange, UsageSummary};
 use crate::services::config::{ConfigStore, LoadedConfig};
-use crate::services::local_api::{LocalApi, MAX_SPANS, snapshot_from_spans};
+use crate::services::local_api::{LocalApi, SIDECAR_MAX_SPANS, snapshot_from_spans};
 use crate::services::notify::{self, Notifier, SystemNotifier};
 use crate::services::rpc::ConnectClient;
 use crate::services::team;
@@ -302,7 +302,7 @@ impl DashboardStore {
 
         let task = cx.background_executor().spawn(async move {
             let now = Timestamp::now();
-            api.fetch_spans(MAX_SPANS)
+            api.fetch_spans(SIDECAR_MAX_SPANS)
                 .map(|spans| snapshot_from_spans(spans, range, now, false))
         });
 

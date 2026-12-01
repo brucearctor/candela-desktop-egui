@@ -16,7 +16,7 @@ use crate::domain::budget::{Budget, Grant};
 use crate::domain::dashboard::{Dashboard, TelemetrySnapshot};
 use crate::domain::format;
 use crate::domain::usage::{ModelBreakdown, UsageSummary};
-use crate::services::local_api::MAX_SPANS;
+use crate::services::local_api::SIDECAR_MAX_SPANS;
 use crate::ui::store::DashboardStore;
 use crate::ui::theme;
 use crate::ui::widgets;
@@ -354,14 +354,14 @@ fn budget_detail(data: &TelemetrySnapshot, cx: &App) -> AnyElement {
 /// The local endpoint returns the newest 200 spans of the last seven days.
 fn local_window_note(data: &TelemetrySnapshot, cx: &App) -> AnyElement {
     // Team totals are server aggregates; only local mode samples a span page.
-    let truncated = !data.team_mode && data.spans.len() >= MAX_SPANS as usize;
+    let truncated = !data.team_mode && data.spans.len() >= SIDECAR_MAX_SPANS as usize;
 
     div()
         .text_xs()
         .text_color(cx.theme().muted_foreground)
         .when(truncated, |this| {
             this.child(format!(
-                "Local mode returns the newest {MAX_SPANS} spans from the last seven days. Wider ranges are a sample, not a total."
+                "Local mode returns the newest {SIDECAR_MAX_SPANS} spans from the last seven days. Wider ranges are a sample, not a total."
             ))
         })
         .into_any_element()

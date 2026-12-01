@@ -34,3 +34,6 @@ CLAUDE.md
 GEMINI.md
 .rules
 opencode.json
+
+# Python bytecode from the bench helper.
+__pycache__/

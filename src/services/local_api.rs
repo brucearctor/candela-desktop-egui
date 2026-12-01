@@ -10,10 +10,11 @@ use crate::domain::dashboard::{TelemetryError, TelemetrySnapshot};
 use crate::domain::usage::{SpanRecord, SpanStatus, TimeRange};
 use jiff::Timestamp;
 
-/// The sidecar clamps `limit` to 200 and always queries the last seven days, so
-/// asking for more is wasted and asking for 30 days returns a truncated sample.
-/// Both facts are surfaced rather than papered over.
-pub const MAX_SPANS: u16 = 200;
+/// The sidecar's own ceiling for `/_local/api/traces`: it clamps `limit` to 200
+/// and always answers from the last seven days (`traces_handler.go`). Asking
+/// for more is wasted, so the client asks for exactly this and no longer
+/// enforces a cap of its own.
+pub const SIDECAR_MAX_SPANS: u16 = 200;
 
 /// Seven days, the only window this endpoint serves.
 pub const LOCAL_WINDOW_HOURS: i64 = 24 * 7;
@@ -47,7 +48,6 @@ impl LocalApi {
     }
 
     pub fn fetch_spans(&self, limit: u16) -> Result<Vec<SpanRecord>, TelemetryError> {
-        let limit = limit.min(MAX_SPANS);
         let url = format!("{}/_local/api/traces?limit={limit}", self.base_url);
 
         let response = self
@@ -321,8 +321,34 @@ mod tests {
     }
 
     #[test]
-    fn the_client_clamps_the_limit_to_the_server_cap() {
-        assert_eq!(2000.min(MAX_SPANS), 200);
+    fn the_client_sends_the_limit_it_was_given() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = std::sync::mpsc::channel();
+
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buffer = [0u8; 2048];
+                let read = stream.read(&mut buffer).unwrap_or(0);
+                let _ = tx.send(String::from_utf8_lossy(&buffer[..read]).to_string());
+
+                let body = r#"{"spans":[],"count":0}"#;
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+
+        let base = format!("http://127.0.0.1:{port}");
+        let _ = LocalApi::with_base_url(base).fetch_spans(500);
+
+        let request = rx.recv().unwrap();
+        assert!(
+            request.contains("limit=500"),
+            "the client must not clamp its own request: {request}"
+        );
     }
 
     #[test]

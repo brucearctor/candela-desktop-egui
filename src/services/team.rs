@@ -24,30 +24,62 @@ pub const TRACE_SERVICE: &str = "candela.v1.TraceService";
 
 /// A separate RPC because the dashboard response carries aggregates, not spans:
 /// totals cannot be turned back into rows without inventing them.
+/// The server's maximum page (`PaginationRequest.page_size` is validated at
+/// 1000). A page size is transport, not a data limit: `fetch_spans` follows
+/// `next_page_token` until the server stops handing out pages, so the table
+/// shows every span in the range instead of its first page.
+const PAGE_SIZE: i32 = 1000;
+
+/// Every span in the window, walking the server's pages.
+///
+/// One request used to be enough to read a single page and call it the range,
+/// which quietly hid everything past the 200th span. The walk ends when the
+/// server reports no next page, hands back an empty page, or repeats the token
+/// it was given — so a misbehaving server cannot spin this loop forever.
 pub fn fetch_spans(
     client: &ConnectClient,
     project_id: &str,
     range: TimeRange,
     now: Timestamp,
 ) -> Result<Vec<SpanRecord>, RpcError> {
-    let response: SearchSpansResponse = client.unary(
-        TRACE_SERVICE,
-        "SearchSpans",
-        &SearchSpansRequest {
-            project_id: project_id.to_owned(),
-            time_range: MessageField::some(wire_range(range, now)),
-            pagination: MessageField::some(PaginationRequest {
-                page_size: 200,
-                ..Default::default()
-            }),
-            // LLM calls only: the Traces table is about model calls, and the
-            // server also stores agent, tool and retrieval spans.
-            kind: crate::protos::candela::types::SpanKind::Llm.into(),
-            ..Default::default()
-        },
-    )?;
+    let mut spans: Vec<SpanRecord> = Vec::new();
+    let mut page_token = String::new();
 
-    Ok(spans_from(&response, now))
+    loop {
+        let response: SearchSpansResponse = client.unary(
+            TRACE_SERVICE,
+            "SearchSpans",
+            &SearchSpansRequest {
+                project_id: project_id.to_owned(),
+                time_range: MessageField::some(wire_range(range, now)),
+                pagination: MessageField::some(PaginationRequest {
+                    page_size: PAGE_SIZE,
+                    page_token: page_token.clone(),
+                    ..Default::default()
+                }),
+                // LLM calls only: the Traces table is about model calls, and the
+                // server also stores agent, tool and retrieval spans.
+                kind: crate::protos::candela::types::SpanKind::Llm.into(),
+                ..Default::default()
+            },
+        )?;
+
+        let page = spans_from(&response, now);
+        let received = page.len();
+        spans.extend(page);
+
+        let next = response
+            .pagination
+            .as_option()
+            .map(|pagination| pagination.next_page_token.clone())
+            .unwrap_or_default();
+        if next.is_empty() || next == page_token || received == 0 {
+            break;
+        }
+        page_token = next;
+    }
+
+    Ok(spans)
 }
 
 /// The protobuf half-open window for a range, so the server aggregates the
@@ -326,7 +358,7 @@ fn period_end(period_key: &str, period: Option<BudgetPeriod>) -> Option<Timestam
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protos::candela::types::{BudgetGrant, UserBudget};
+    use crate::protos::candela::types::{BudgetGrant, PaginationResponse, UserBudget};
     use crate::protos::candela::v1::get_dashboard_data_response::BudgetContext;
     use crate::protos::candela::v1::{GetUsageSummaryResponse, ModelUsage};
     use buffa::Message as _;
@@ -523,6 +555,91 @@ mod tests {
             "{head}"
         );
         assert!(!body.is_empty(), "the request must ask for LLM spans");
+    }
+
+    #[test]
+    fn fetch_spans_follows_every_page() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+
+        let mut first = spans_response();
+        first.spans.truncate(1);
+        first.pagination = MessageField::some(PaginationResponse {
+            next_page_token: "page-2".to_owned(),
+            total_count: 2,
+            ..Default::default()
+        });
+
+        let mut second = spans_response();
+        second.spans.remove(0);
+        second.pagination = MessageField::some(PaginationResponse {
+            next_page_token: String::new(),
+            total_count: 2,
+            ..Default::default()
+        });
+
+        let recorded = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = recorded.clone();
+        std::thread::spawn(move || {
+            for page in [first, second] {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    return;
+                };
+                let mut head = Vec::new();
+                let mut byte = [0u8; 1];
+                while stream.read(&mut byte).unwrap_or(0) == 1 {
+                    head.push(byte[0]);
+                    if head.ends_with(b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                let head_text = String::from_utf8_lossy(&head).to_string();
+                let length = head_text
+                    .lines()
+                    .find_map(|line| {
+                        line.to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                            .and_then(|value| value.trim().parse::<usize>().ok())
+                    })
+                    .unwrap_or(0);
+                let mut request = vec![0u8; length];
+                if length > 0 {
+                    let _ = stream.read_exact(&mut request);
+                }
+                sink.lock().unwrap().push(request);
+
+                let body = page.encode_to_vec();
+                let mut reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/proto\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                )
+                .into_bytes();
+                reply.extend_from_slice(&body);
+                let _ = stream.write_all(&reply);
+            }
+        });
+
+        let client = ConnectClient::with_base_url(format!("http://127.0.0.1:{port}"))
+            .with_bearer("ya29.team");
+        let spans = fetch_spans(
+            &client,
+            "proj",
+            TimeRange::Last7d,
+            at("2026-11-25T12:00:00Z"),
+        )
+        .unwrap();
+
+        assert_eq!(spans.len(), 2, "both pages reached the table");
+
+        let recorded = recorded.lock().unwrap();
+        assert_eq!(recorded.len(), 2, "one request per page");
+        let second_request = SearchSpansRequest::decode_from_slice(&recorded[1]).unwrap();
+        let token = second_request
+            .pagination
+            .as_option()
+            .map(|pagination| pagination.page_token.clone())
+            .unwrap_or_default();
+        assert_eq!(token, "page-2", "the walk carries the server's token");
     }
 
     fn usage_response() -> GetDashboardDataResponse {
