@@ -26,6 +26,7 @@ const CACHE_TTL: Duration = Duration::from_secs(50);
 
 pub struct DashboardStore {
     api: LocalApi,
+    team_client: Option<ConnectClient>,
     config: LoadedConfig,
     dashboard: Dashboard,
     /// Incremented per fetch so a response for a range the user already left
@@ -83,6 +84,7 @@ impl DashboardStore {
     pub fn with_api(api: LocalApi, config: LoadedConfig) -> Self {
         Self {
             api,
+            team_client: None,
             config,
             dashboard: Dashboard::default(),
             fetch_id: 0,
@@ -162,7 +164,17 @@ impl DashboardStore {
         self.config = config;
         self.config.warnings.extend(warnings);
         self.api = LocalApi::new(self.config.config.port);
+        self.team_client = None;
         cx.notify();
+    }
+
+    pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if self
+            .dashboard
+            .set_visible(visible, Timestamp::now(), self::ttl())
+        {
+            self.refresh(cx);
+        }
     }
 
     pub fn port(&self) -> u16 {
@@ -374,6 +386,18 @@ impl DashboardStore {
         team_proxy_base(&self.config.config)
     }
 
+    fn team_client_for(&mut self, base: &str) -> ConnectClient {
+        let normalized = base.trim_end_matches('/');
+        if let Some(cached) = self.team_client.as_ref()
+            && cached.base_url() == normalized
+        {
+            return cached.clone();
+        }
+        let client = ConnectClient::with_base_url(normalized);
+        self.team_client = Some(client.clone());
+        client
+    }
+
     /// Fetches the team backend's own usage, models and allowance.
     ///
     /// Runs off the UI thread: it refreshes the ADC token first, which is a
@@ -391,11 +415,11 @@ impl DashboardStore {
             crate::domain::dashboard::UserScope::Personal => String::new(),
         };
         let range = self.dashboard.range;
+        // No token here on purpose: the proxy adds IAP and user credentials.
+        let client = self.team_client_for(&base);
 
         let task = cx.background_executor().spawn(async move {
             let now = Timestamp::now();
-            // No token here on purpose: the proxy adds IAP and user credentials.
-            let client = ConnectClient::with_base_url(base);
             let dashboard = team::fetch(&client, "", &environment, range, now)?;
 
             // Spans are a second RPC, and a failure there must not blank the
@@ -775,5 +799,28 @@ mod tests {
         assert_eq!(loaded.path, file);
         assert_eq!(loaded.source, ConfigSource::File);
         assert!(loaded.exists(), "a broken file is still a file to edit");
+    }
+
+    #[test]
+    fn team_client_is_reused_for_same_base_and_replaced_on_change() {
+        let mut store = DashboardStore::seeded(team_snapshot(1, 0.1, 0));
+        assert!(store.team_client.is_none());
+
+        let first = store.team_client_for("http://127.0.0.1:8181");
+        assert_eq!(first.base_url(), "http://127.0.0.1:8181");
+
+        let second = store.team_client_for("http://127.0.0.1:8181/");
+        assert_eq!(second.base_url(), "http://127.0.0.1:8181");
+        assert_eq!(
+            store.team_client.as_ref().map(|c| c.base_url()),
+            Some("http://127.0.0.1:8181")
+        );
+
+        let third = store.team_client_for("http://127.0.0.1:9191");
+        assert_eq!(third.base_url(), "http://127.0.0.1:9191");
+        assert_eq!(
+            store.team_client.as_ref().map(|c| c.base_url()),
+            Some("http://127.0.0.1:9191")
+        );
     }
 }

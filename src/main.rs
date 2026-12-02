@@ -44,6 +44,8 @@ fn activate_or_open(
     processes: &Entity<ProcessStore>,
     updates: &Entity<UpdateStore>,
 ) {
+    store.update(cx, |store, cx| store.set_visible(true, cx));
+
     if let Some(handle) = cx.windows().first().copied() {
         let _ = handle.update(cx, |_, window, cx| {
             window.activate_window();
@@ -155,10 +157,19 @@ fn main() {
             // A tray-only start with no tray would leave nothing to click, so the
             // window opens instead of hiding the whole app.
             if tray_only && tray.is_some() {
+                store.update(cx, |store, cx| store.set_visible(false, cx));
                 eprintln!("candela: started without a window; the tray shows it");
             } else {
                 activate_or_open(cx, &store, &processes, &updates);
             }
+
+            let visibility_store = store.clone();
+            cx.on_window_closed(move |cx, _| {
+                if cx.windows().is_empty() {
+                    visibility_store.update(cx, |store, cx| store.set_visible(false, cx));
+                }
+            })
+            .detach();
 
             let polled_store = store.clone();
             let polled_processes = processes.clone();
