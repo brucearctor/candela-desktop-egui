@@ -48,6 +48,7 @@ pub fn command(paths: &Paths, title: &str, start: &Path) -> Option<Picker> {
 
     #[cfg(target_os = "macos")]
     {
+        let _ = start;
         let osascript = process::which("osascript", paths)?;
         Some(Picker {
             program: osascript,
@@ -150,5 +151,16 @@ mod tests {
             let error = pick(&paths, "Choose config", Path::new("/home/dev")).unwrap_err();
             assert!(error.contains("type or paste"), "{error}");
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn osascript_is_chosen_on_macos() {
+        let (dir, paths) = sandbox("osascript");
+        fake(&dir, "osascript");
+
+        let picker = command(&paths, "Choose config", Path::new("/Users/dev")).unwrap();
+        assert!(picker.program.ends_with("bin/osascript"));
+        assert!(picker.args.iter().any(|arg| arg.contains("choose file")));
     }
 }

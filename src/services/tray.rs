@@ -282,10 +282,9 @@ mod macos {
                 button_state: MouseButtonState::Up,
                 ..
             } = event
+                && let Ok(sender) = clicks.lock()
             {
-                if let Ok(sender) = clicks.lock() {
-                    let _ = sender.send(TrayCommand::Show);
-                }
+                let _ = sender.send(TrayCommand::Show);
             }
         }));
 
