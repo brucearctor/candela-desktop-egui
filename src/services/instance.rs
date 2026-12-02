@@ -86,6 +86,13 @@ pub fn socket_path(paths: &Paths) -> Result<PathBuf, InstanceError> {
 }
 
 pub fn acquire(paths: &Paths) -> Result<Acquire, InstanceError> {
+    acquire_with_notifier(paths, || {})
+}
+
+pub fn acquire_with_notifier(
+    paths: &Paths,
+    on_show: impl Fn() + Send + 'static,
+) -> Result<Acquire, InstanceError> {
     let path = socket_path(paths)?;
 
     // A live socket answers; anything else is a stale file from a crash and is
@@ -111,7 +118,7 @@ pub fn acquire(paths: &Paths) -> Result<Acquire, InstanceError> {
     })?;
 
     let pending_shows = Arc::new(AtomicUsize::new(0));
-    spawn_listener(listener, pending_shows.clone());
+    spawn_listener(listener, pending_shows.clone(), on_show);
 
     Ok(Acquire::Primary(Primary {
         path,
@@ -155,7 +162,11 @@ fn is_live(path: &Path) -> bool {
     BufReader::new(&stream).read_line(&mut reply).is_ok() && reply.trim() == ACK
 }
 
-fn spawn_listener(listener: UnixListener, pending: Arc<AtomicUsize>) {
+fn spawn_listener(
+    listener: UnixListener,
+    pending: Arc<AtomicUsize>,
+    on_show: impl Fn() + Send + 'static,
+) {
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let request = {
@@ -168,6 +179,7 @@ fn spawn_listener(listener: UnixListener, pending: Arc<AtomicUsize>) {
             // questioner can always tell a live app from a stale file.
             if request == SHOW {
                 pending.fetch_add(1, Ordering::SeqCst);
+                on_show();
             }
 
             let mut writer = &stream;
@@ -308,5 +320,24 @@ mod tests {
             socket_path(&paths).unwrap(),
             dir.join(".config/candela/instance.sock")
         );
+    }
+
+    #[test]
+    fn acquire_with_notifier_invokes_callback_on_show() {
+        let (_dir, paths) = temp_runtime("notify-show");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let primary = match acquire_with_notifier(&paths, move || {
+            let _ = tx.send(());
+        })
+        .unwrap()
+        {
+            Acquire::Primary(primary) => primary,
+            Acquire::Secondary => panic!("first acquire"),
+        };
+
+        assert!(request_show(&paths).unwrap());
+        rx.recv_timeout(std::time::Duration::from_secs(2))
+            .expect("show callback was not invoked");
+        assert_eq!(primary.take_show_requests(), 1);
     }
 }

@@ -1,3 +1,4 @@
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -11,11 +12,6 @@ use candela_desktop::ui::process_store::ProcessStore;
 use candela_desktop::ui::shell::Shell;
 use candela_desktop::ui::store::DashboardStore;
 use candela_desktop::ui::update_store::UpdateStore;
-
-const POLL: Duration = Duration::from_millis(250);
-
-/// How often the tray menu is rebuilt: every 10 seconds, as the Flutter tray did.
-const TRAY_REFRESH_TICKS: u32 = 40;
 
 fn window_options() -> WindowOptions {
     WindowOptions {
@@ -72,20 +68,24 @@ fn main() {
     // login should do. It also exercises the path a closed window leaves behind.
     let tray_only = std::env::args().any(|arg| arg == "--tray-only");
 
-    let primary: Option<instance::Primary> = match instance::acquire(&paths) {
-        Ok(Acquire::Primary(primary)) => Some(primary),
-        Ok(Acquire::Secondary) => {
-            if !instance::request_show(&paths).unwrap_or(false) {
-                eprintln!("candela: another instance is running but did not answer");
+    let (show_tx, show_rx) = async_channel::unbounded::<()>();
+    let primary: Option<instance::Primary> =
+        match instance::acquire_with_notifier(&paths, move || {
+            let _ = show_tx.try_send(());
+        }) {
+            Ok(Acquire::Primary(primary)) => Some(primary),
+            Ok(Acquire::Secondary) => {
+                if !instance::request_show(&paths).unwrap_or(false) {
+                    eprintln!("candela: another instance is running but did not answer");
+                }
+                return;
             }
-            return;
-        }
-        Err(error) => {
-            // An unusable runtime directory must not stop the app from starting.
-            eprintln!("candela: {error}");
-            None
-        }
-    };
+            Err(error) => {
+                // An unusable runtime directory must not stop the app from starting.
+                eprintln!("candela: {error}");
+                None
+            }
+        };
 
     let state: Shared = Arc::new(Mutex::new(State::default()));
 
@@ -130,7 +130,7 @@ fn main() {
             // On macOS the status item has to be created on the main thread once
             // the app loop is up, which is here.
             #[cfg(target_os = "macos")]
-            let mut tray = match tray::start(state.clone()) {
+            let tray = match tray::start(state.clone()) {
                 Ok(tray) => Some(tray),
                 Err(error) => {
                     eprintln!("candela: {error}");
@@ -138,7 +138,7 @@ fn main() {
                 }
             };
             #[cfg(not(target_os = "macos"))]
-            let mut tray = tray;
+            let tray = tray;
 
             // Application scope on purpose: the tray has to report and control
             // these runtimes after its window is closed.
@@ -171,116 +171,124 @@ fn main() {
             })
             .detach();
 
-            let polled_store = store.clone();
-            let polled_processes = processes.clone();
-            let polled_updates = updates.clone();
-            cx.spawn(async move |cx| {
-                // Fill the menu before the first tick so a tray-only start is not
-                // blank for ten seconds.
-                if let Some(tray) = tray.as_ref() {
-                    let state =
-                        cx.update(|cx| tray_state(&polled_processes, &polled_updates, cx));
-                    tray.set_state(state);
-                }
+            if let Some(primary) = primary {
+                let show_store = store.clone();
+                let show_processes = processes.clone();
+                let show_updates = updates.clone();
+                cx.spawn(async move |cx| {
+                    while show_rx.recv().await.is_ok() {
+                        if primary.take_show_requests() > 0 {
+                            cx.update(|cx| {
+                                activate_or_open(cx, &show_store, &show_processes, &show_updates)
+                            });
+                        }
+                    }
+                })
+                .detach();
+            }
 
-                let mut ticks: u32 = 0;
+            if let Some(tray) = tray.map(Rc::new) {
+                // Fill the menu immediately so a tray-only start has entries right away,
+                // then keep it synced reactively as runtime or update state changes.
+                tray.set_state(tray_state(&processes, &updates, cx));
 
-                loop {
-                    cx.background_executor().timer(POLL).await;
-                    ticks = ticks.wrapping_add(1);
+                let tray_for_processes = tray.clone();
+                let updates_for_processes = updates.clone();
+                cx.observe(&processes, move |processes, cx| {
+                    let state = State {
+                        rows: processes.read(cx).rows().into_iter().cloned().collect(),
+                        update: updates_for_processes
+                            .read(cx)
+                            .available()
+                            .map(str::to_owned),
+                    };
+                    tray_for_processes.set_state(state);
+                })
+                .detach();
 
-                    let mut show = primary
-                        .as_ref()
-                        .is_some_and(|primary| primary.take_show_requests() > 0);
+                let tray_for_updates = tray.clone();
+                let processes_for_updates = processes.clone();
+                cx.observe(&updates, move |updates, cx| {
+                    let state = State {
+                        rows: processes_for_updates
+                            .read(cx)
+                            .rows()
+                            .into_iter()
+                            .cloned()
+                            .collect(),
+                        update: updates.read(cx).available().map(str::to_owned),
+                    };
+                    tray_for_updates.set_state(state);
+                })
+                .detach();
 
-                    if let Some(tray) = tray.as_mut() {
-                        while let Ok(command) = tray.commands.try_recv() {
-                            match command {
-                                TrayCommand::Show => show = true,
-                                TrayCommand::StartAll => {
-                                    polled_processes
-                                        .update(cx, |processes, cx| processes.start_all(cx));
-                                }
-                                TrayCommand::StopAll => {
-                                    polled_processes
-                                        .update(cx, |processes, cx| processes.stop_all(cx));
-                                }
-                                TrayCommand::Update => {
-                                    if update_service::install_channel().can_self_upgrade() {
-                                        polled_processes.update(cx, |processes, cx| {
-                                            processes.stop_all(cx)
-                                        });
-                                        cx.spawn(async move |cx| {
-                                            // Let the runtimes shut down before brew
-                                            // replaces the files they run from.
-                                            cx.background_executor()
-                                                .timer(Duration::from_millis(600))
-                                                .await;
-                                            let paths = Paths::from_env();
-                                            let outcome = cx
-                                                .background_executor()
-                                                .spawn(async move {
-                                                    update_service::upgrade_cask(&paths)
-                                                })
-                                                .await;
-                                            match outcome {
-                                                Ok(()) => eprintln!(
-                                                    "candela: upgraded; restart to run the new version"
-                                                ),
-                                                Err(error) => eprintln!(
-                                                    "candela: update failed: {error}"
-                                                ),
-                                            }
-                                        })
-                                        .detach();
-                                    } else {
-                                        eprintln!(
-                                            "candela: an update is available. {}",
-                                            update_service::install_channel().instructions()
-                                        );
-                                    }
-                                }
-                                TrayCommand::Quit => {
-                                    // Stop the runtimes before leaving, as the
-                                    // Flutter tray did: a proxy left running
-                                    // would outlive the window that shows it.
-                                    polled_processes
+                let tray_commands = tray.commands.clone();
+                let cmd_store = store.clone();
+                let cmd_processes = processes.clone();
+                let cmd_updates = updates.clone();
+                cx.spawn(async move |cx| {
+                    let _tray = tray;
+                    while let Ok(command) = tray_commands.recv().await {
+                        match command {
+                            TrayCommand::Show => cx.update(|cx| {
+                                activate_or_open(cx, &cmd_store, &cmd_processes, &cmd_updates)
+                            }),
+                            TrayCommand::StartAll => {
+                                cmd_processes.update(cx, |processes, cx| processes.start_all(cx));
+                            }
+                            TrayCommand::StopAll => {
+                                cmd_processes.update(cx, |processes, cx| processes.stop_all(cx));
+                            }
+                            TrayCommand::Update => {
+                                if update_service::install_channel().can_self_upgrade() {
+                                    cmd_processes
                                         .update(cx, |processes, cx| processes.stop_all(cx));
                                     cx.spawn(async move |cx| {
+                                        // Let the runtimes shut down before brew
+                                        // replaces the files they run from.
                                         cx.background_executor()
                                             .timer(Duration::from_millis(600))
                                             .await;
-                                        cx.update(|cx| cx.quit());
+                                        let paths = Paths::from_env();
+                                        let outcome = cx
+                                            .background_executor()
+                                            .spawn(
+                                                async move { update_service::upgrade_cask(&paths) },
+                                            )
+                                            .await;
+                                        match outcome {
+                                            Ok(()) => eprintln!(
+                                                "candela: upgraded; restart to run the new version"
+                                            ),
+                                            Err(error) => {
+                                                eprintln!("candela: update failed: {error}")
+                                            }
+                                        }
                                     })
                                     .detach();
-                                    return;
+                                } else {
+                                    eprintln!(
+                                        "candela: an update is available. {}",
+                                        update_service::install_channel().instructions()
+                                    );
                                 }
+                            }
+                            TrayCommand::Quit => {
+                                // Stop the runtimes before leaving, as the
+                                // Flutter tray did: a proxy left running
+                                // would outlive the window that shows it.
+                                cmd_processes.update(cx, |processes, cx| processes.stop_all(cx));
+                                cx.background_executor()
+                                    .timer(Duration::from_millis(600))
+                                    .await;
+                                cx.update(|cx| cx.quit());
+                                return;
                             }
                         }
                     }
-
-                    if ticks.is_multiple_of(TRAY_REFRESH_TICKS)
-                        && let Some(tray) = tray.as_ref()
-                    {
-                        let state = cx.update(|cx| {
-                            tray_state(&polled_processes, &polled_updates, cx)
-                        });
-                        tray.set_state(state);
-                    }
-
-                    if show {
-                        cx.update(|cx| {
-                            activate_or_open(
-                                cx,
-                                &polled_store,
-                                &polled_processes,
-                                &polled_updates,
-                            )
-                        });
-                    }
-                }
-            })
-            .detach();
+                })
+                .detach();
+            }
         });
 }
 

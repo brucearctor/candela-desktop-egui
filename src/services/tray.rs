@@ -13,8 +13,9 @@
 //! the app decides what to do, so the tray can be tested without a window and the
 //! window can be tested without a bus.
 
-use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
+
+use async_channel::Receiver;
 
 use crate::domain::process::ManagedProcess;
 use crate::domain::tray::{self, TrayAction, TrayEntry};
@@ -151,8 +152,8 @@ pub fn icon_rgba() -> Vec<u8> {
 #[cfg(not(target_os = "macos"))]
 mod linux {
     use super::*;
+    use async_channel::Sender;
     use ksni::menu::{MenuItem, StandardItem};
-    use std::sync::mpsc::Sender;
 
     pub struct LinuxTray {
         commands: Sender<TrayCommand>,
@@ -163,7 +164,7 @@ mod linux {
         fn send(&self, action: TrayAction) {
             // A closed receiver means the app is already gone; dropping the click
             // is the correct outcome, not a panic on the tray thread.
-            let _ = self.commands.send(action.into());
+            let _ = self.commands.try_send(action.into());
         }
     }
 
@@ -219,7 +220,7 @@ mod linux {
     }
 
     pub fn start(state: Shared) -> Result<RunningTray, String> {
-        let (tx, commands) = std::sync::mpsc::channel();
+        let (tx, commands) = async_channel::unbounded();
 
         let handle = ksni::blocking::TrayMethods::spawn(LinuxTray {
             commands: tx,
@@ -270,33 +271,28 @@ mod macos {
     }
 
     pub fn start(state: Shared) -> Result<RunningTray, String> {
-        let (tx, commands) = std::sync::mpsc::channel();
+        let (tx, commands) = async_channel::unbounded();
 
-        // Handlers run on the main thread's run loop; the channel is the only
-        // thing that crosses to the app's poll. `Sender` is not `Sync`, so it is
-        // locked inside the closures.
-        let clicks = Mutex::new(tx.clone());
+        // Handlers run on the main thread's run loop; the async channel wakes
+        // the GPUI command task immediately on click or menu selection.
+        let click_tx = tx.clone();
         TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
             if let TrayIconEvent::Click {
                 button: MouseButton::Left,
                 button_state: MouseButtonState::Up,
                 ..
             } = event
-                && let Ok(sender) = clicks.lock()
             {
-                let _ = sender.send(TrayCommand::Show);
+                let _ = click_tx.try_send(TrayCommand::Show);
             }
         }));
 
-        let selections = Mutex::new(tx);
         tray_icon::menu::MenuEvent::set_event_handler(Some(
             move |event: tray_icon::menu::MenuEvent| {
                 let Some(action) = TrayAction::from_id(event.id().0.as_str()) else {
                     return;
                 };
-                if let Ok(sender) = selections.lock() {
-                    let _ = sender.send(action.into());
-                }
+                let _ = tx.try_send(action.into());
             },
         ));
 

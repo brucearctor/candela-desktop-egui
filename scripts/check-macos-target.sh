@@ -21,6 +21,7 @@ version = "0.0.0"
 edition = "2024"
 
 [dependencies]
+async-channel = "2"
 jiff = "1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
