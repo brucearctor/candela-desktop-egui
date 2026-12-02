@@ -1,5 +1,6 @@
 use candela_desktop::domain::config::CandelaConfig;
 use candela_desktop::services::config::{ConfigSource, LoadedConfig};
+use candela_desktop::services::local_api::LocalApi;
 use candela_desktop::ui::shell::{self, Page, Shell};
 use candela_desktop::ui::store::DashboardStore;
 // Explicit imports: `gpui_kit::*` also pulls GPUI's own `test` macro, which
@@ -76,4 +77,39 @@ fn a_shortcut_returns_to_a_page_already_visited(cx: &mut TestAppContext) {
 
     cx.simulate_keystrokes("ctrl-4");
     assert_eq!(current_page(&shell, cx), Page::Traces);
+}
+
+#[gpui_kit::test]
+fn hiding_and_showing_toggles_dashboard_fetch_eligibility(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        shell::init(cx);
+    });
+    let store = cx.update(|cx| {
+        cx.new(|_| {
+            DashboardStore::with_api(
+                LocalApi::with_base_url("http://127.0.0.1:1"),
+                existing_config(),
+            )
+        })
+    });
+
+    cx.update(|cx| {
+        store.update(cx, |store, cx| {
+            store.set_visible(false, cx);
+            assert!(
+                !store
+                    .dashboard()
+                    .should_fetch(jiff::Timestamp::now(), jiff::SignedDuration::ZERO),
+                "hidden store must suppress background polls"
+            );
+            assert!(!store.dashboard().is_fetching());
+
+            store.set_visible(true, cx);
+            assert!(
+                store.dashboard().is_fetching(),
+                "becoming visible after TTL must trigger a refresh"
+            );
+        });
+    });
 }

@@ -93,21 +93,23 @@ pub fn detect(paths: &Paths) -> Option<PathBuf> {
 }
 
 pub fn install(paths: &Paths) -> Result<Outcome, InstallError> {
-    install_with(
+    install_with_detector(
         paths,
         brew::resolve(paths),
         process::which("mise", paths),
         process::which("go", paths),
+        detect,
     )
 }
 
-fn install_with(
+fn install_with_detector(
     paths: &Paths,
     brew_binary: Option<PathBuf>,
     mise_binary: Option<PathBuf>,
     go_binary: Option<PathBuf>,
+    detect_candela: impl Fn(&Paths) -> Option<PathBuf>,
 ) -> Result<Outcome, InstallError> {
-    if let Some(found) = detect(paths) {
+    if let Some(found) = detect_candela(paths) {
         return Ok(Outcome::AlreadyInstalled(found));
     }
 
@@ -115,7 +117,7 @@ fn install_with(
         run(&brew_binary, &["install", FORMULA], "brew", paths)?;
         return Ok(Outcome::Installed {
             method: Method::Homebrew,
-            path: detect(paths),
+            path: detect_candela(paths),
         });
     }
 
@@ -134,7 +136,7 @@ fn install_with(
             Ok(()) => {
                 return Ok(Outcome::Installed {
                     method: Method::Mise,
-                    path: detect(paths),
+                    path: detect_candela(paths),
                 });
             }
             Err(error) => {
@@ -142,7 +144,7 @@ fn install_with(
                     run(&go_binary, &["install", GO_PACKAGE], "go", paths)?;
                     return Ok(Outcome::Installed {
                         method: Method::Go,
-                        path: detect(paths),
+                        path: detect_candela(paths),
                     });
                 }
                 return Err(error);
@@ -154,7 +156,7 @@ fn install_with(
         run(&go_binary, &["install", GO_PACKAGE], "go", paths)?;
         return Ok(Outcome::Installed {
             method: Method::Go,
-            path: detect(paths),
+            path: detect_candela(paths),
         });
     }
 
@@ -221,6 +223,36 @@ mod tests {
         path
     }
 
+    fn detect_in_sandbox(paths: &Paths) -> Option<PathBuf> {
+        let mut dirs: Vec<PathBuf> = paths
+            .env_var("PATH")
+            .map(|value| std::env::split_paths(value).collect())
+            .unwrap_or_default();
+        if let Ok(home) = paths.home_dir() {
+            dirs.push(home.join("bin"));
+            dirs.push(home.join("go").join("bin"));
+            dirs.push(home.join(".local").join("share").join("mise").join("shims"));
+        }
+        dirs.into_iter()
+            .map(|dir| dir.join("candela"))
+            .find(|candidate| candidate.is_file())
+    }
+
+    fn install_with(
+        paths: &Paths,
+        brew_binary: Option<PathBuf>,
+        mise_binary: Option<PathBuf>,
+        go_binary: Option<PathBuf>,
+    ) -> Result<Outcome, InstallError> {
+        install_with_detector(
+            paths,
+            brew_binary,
+            mise_binary,
+            go_binary,
+            detect_in_sandbox,
+        )
+    }
+
     #[test]
     fn a_binary_already_on_path_is_reported_not_reinstalled() {
         let (dir, paths) = sandbox("already");
@@ -228,7 +260,7 @@ mod tests {
 
         assert_eq!(detect(&paths).as_deref(), Some(candela.as_path()));
         assert_eq!(
-            install_with(&paths, None, None, None),
+            install_with_detector(&paths, None, None, None, detect),
             Ok(Outcome::AlreadyInstalled(candela))
         );
     }
